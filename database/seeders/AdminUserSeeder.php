@@ -19,7 +19,7 @@ class AdminUserSeeder extends Seeder
         $admins = [
             [
                 'email' => 'al@lotus.black.co.ke',
-                'name' => 'Super Admin',
+                'name' => 'Black Lotus',
                 'avatar' => 'avatars/male-avatar.png',
                 'phone' => null,
                 'gender' => 'male',

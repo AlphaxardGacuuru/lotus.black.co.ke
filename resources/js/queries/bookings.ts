@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import Axios from "@/lib/axios"
+import { timeText } from "@/lib/booking-time"
 import type { MutationResponse, Paginated } from "@/queries/businesses"
 
 /** In the order a booking moves through them (Booking::STATUSES). */
@@ -78,6 +79,25 @@ export type BookingTreatment = {
 	price: number
 	durationMinutes: number
 	specialistsRequired?: number
+	/** When it starts and ends: a booking's treatments run one after another. */
+	startsAt?: string | null
+	endsAt?: string | null
+	/** Who does it (by first name on the customer's side). */
+	specialists?: BookingSpecialist[]
+}
+
+/** When a booked treatment starts and who does it, e.g. "11:00 with Wanjiru and Akinyi". */
+export function treatmentWhoAndWhen(treatment: BookingTreatment): string {
+	const names = (treatment.specialists ?? [])
+		.map((specialist) => specialist.name.split(" ")[0])
+		.join(" and ")
+
+	return [
+		treatment.startsAt && timeText(treatment.startsAt),
+		names && `with ${names}`,
+	]
+		.filter(Boolean)
+		.join(" ")
 }
 
 export type BookingSpecialist = {

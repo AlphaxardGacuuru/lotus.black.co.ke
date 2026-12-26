@@ -29,7 +29,7 @@ export type StaffFormValues = {
 	userRoles: string[]
 	/** Booked for treatments. */
 	isSpecialist: boolean
-	/** The treatments they do; empty for every treatment. */
+	/** The services they're ticked for (see Treatment.specialistIds). */
 	treatmentIds: string[]
 	/** Their own hours, or null for the business's. */
 	workingHours: OpeningHours | null
@@ -298,9 +298,8 @@ export default function StaffForm({
 							<div>
 								<p className="text-sm font-medium">Services they do</p>
 								<p className="text-sm text-muted-foreground">
-									{treatmentIds.length === 0
-										? "None ticked: they do every service."
-										: "They're only booked for the ones ticked."}
+									A ticked service is only booked with the specialists ticked
+									for it. Anyone can do a service nobody is ticked for.
 								</p>
 							</div>
 							{treatments?.data.length ? (

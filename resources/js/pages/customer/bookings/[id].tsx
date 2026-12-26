@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils"
 import {
 	PAYMENT_METHOD_LABELS,
 	bookingTime,
+	treatmentWhoAndWhen,
 	type BookingStatus,
 } from "@/queries/bookings"
 import { errorMessage } from "@/queries/businesses"
@@ -267,6 +268,11 @@ export default function BookingTrackingPage({ id }: { id: string }) {
 										<span className="text-muted-foreground">
 											({durationText(treatment.durationMinutes)})
 										</span>
+										{treatmentWhoAndWhen(treatment) && (
+											<span className="block text-xs text-muted-foreground">
+												{treatmentWhoAndWhen(treatment)}
+											</span>
+										)}
 									</span>
 									<span className="tabular-nums">{kes(treatment.price)}</span>
 								</li>
@@ -346,7 +352,7 @@ export default function BookingTrackingPage({ id }: { id: string }) {
 					</a>
 					<Link
 						href={`/customer/businesses/${booking.business.id}`}
-						variant="solid"
+						variant="outline"
 						text="Book again"
 					/>
 				</div>

@@ -61,6 +61,43 @@ function RoleBadges({ user }: { user: SuperUser }) {
 	)
 }
 
+// Push when this user has a subscribed device, then the notifications they
+// get by email as one "Email (n)" badge so the row stays one line. Hovering
+// it lists them, with the labels from their own settings page.
+function NotificationsCell({ user }: { user: SuperUser }) {
+	const badges = [
+		...(user.pushSubscriptionsCount > 0
+			? [{ label: "Push", title: undefined }]
+			: []),
+		...(user.emailNotifications.length > 0
+			? [
+					{
+						label: `Email (${user.emailNotifications.length})`,
+						title: user.emailNotifications.join(", "),
+					},
+				]
+			: []),
+	]
+
+	if (badges.length === 0) {
+		return <span className="text-xs text-muted-foreground">None</span>
+	}
+
+	return (
+		<div className="flex flex-wrap gap-1">
+			{badges.map(({ label, title }) => (
+				<Badge
+					key={label}
+					variant="outline"
+					title={title}
+					className="whitespace-nowrap font-normal">
+					{label}
+				</Badge>
+			))}
+		</div>
+	)
+}
+
 function RolesDialog({
 	user,
 	onOpenChange,
@@ -297,6 +334,27 @@ export default function SuperUsers() {
 								key: "roles",
 								header: "Roles",
 								cell: (user) => <RoleBadges user={user} />,
+							},
+							{
+								key: "installed",
+								header: "Installed",
+								cell: (user) =>
+									user.settings?.pwaInstalledAt ? (
+										<Badge
+											variant="secondary"
+											className="border-transparent bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+											Installed
+										</Badge>
+									) : (
+										<span className="text-xs text-muted-foreground">
+											Not installed
+										</span>
+									),
+							},
+							{
+								key: "notifications",
+								header: "Notifications",
+								cell: (user) => <NotificationsCell user={user} />,
 							},
 							{
 								key: "joined",

@@ -4,7 +4,6 @@ namespace App\Http\Requests\Bookings;
 
 use App\Models\Booking;
 use App\Models\Business;
-use App\Models\Treatment;
 use Carbon\CarbonImmutable;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
@@ -13,11 +12,13 @@ use Illuminate\Validation\Validator;
 
 /**
  * A signed-in customer books treatments at a business for a start time they
- * picked from its free times. Where a home visit goes comes with each
- * booking, since it can change.
+ * picked from its free times, with the specialists they picked for each.
+ * Where a home visit goes comes with each booking, since it can change.
  */
 class StoreBookingRequest extends FormRequest
 {
+    use PicksSpecialists;
+
     public function authorize(): bool
     {
         return true;
@@ -50,7 +51,7 @@ class StoreBookingRequest extends FormRequest
             "notes" => ["nullable", "string", "max:500"],
             "paymentMethod" => ["required", Rule::in(Booking::PAYMENT_METHODS)],
             "startsAt" => ["required", "date"],
-            "specialistId" => ["nullable", "uuid"],
+            ...$this->specialistRules(),
             "treatmentIds" => ["required", "array", "min:1", "max:10"],
             "treatmentIds.*" => ["required", "uuid", "distinct"],
             // Agreed once, on sign up. Accounts made for staff never had the
@@ -75,9 +76,10 @@ class StoreBookingRequest extends FormRequest
 
     /**
      * The business must be taking bookings and offer the chosen visit, every
-     * treatment must be on its menu and available, and the time must be
-     * far enough ahead and not too far. Whether specialists are free then is
-     * checked when booking, with the business locked (BookingService::place()).
+     * treatment must be on its menu and available, each pick must do its
+     * treatment, and the time must be far enough ahead and not too far.
+     * Whether specialists are free then is checked when booking, with the
+     * business locked (BookingService::place()).
      *
      * @return array<int, callable>
      */
@@ -121,30 +123,18 @@ class StoreBookingRequest extends FormRequest
                     return;
                 }
 
-                $isTheirSpecialist = fn () => $this
-                    ->business()
-                    ->specialists()
-                    ->whereKey($this->input("specialistId"))
-                    ->exists();
-
-                if ($this->filled("specialistId") && ! $isTheirSpecialist()) {
-                    $validator->errors()->add("specialistId", "Pick one of " . $this->business()->name . "'s specialists.");
-
-                    return;
-                }
-
-                $availableIds = Treatment::query()
-                    ->where("business_id", $this->business()->id)
-                    ->available()
-                    ->whereIn("id", $this->input("treatmentIds"))
-                    ->pluck("id");
+                $availableIds = $this
+                    ->treatments()
+                    ->modelKeys();
 
                 collect($this->input("treatmentIds"))
-                    ->reject(fn (string $id) => $availableIds->contains($id))
+                    ->reject(fn (string $id) => in_array($id, $availableIds, true))
                     ->keys()
                     ->each(fn (int $index) => $validator
                         ->errors()
                         ->add("treatmentIds.{$index}", "This treatment is no longer available."));
+
+                $this->validatePicks($validator);
             },
         ];
     }

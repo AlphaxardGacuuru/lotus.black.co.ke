@@ -50,6 +50,18 @@ class BookingResource extends JsonResource
                     "price" => (float) $treatment->price,
                     "durationMinutes" => (int) $treatment->duration_minutes,
                     "specialistsRequired" => (int) $treatment->specialists_required,
+                    "startsAt" => $treatment->starts_at?->toIso8601String(),
+                    "endsAt" => $treatment->ends_at?->toIso8601String(),
+                    "specialists" => $treatment->relationLoaded("specialists")
+                        ? $treatment
+                            ->specialists
+                            ->map(fn ($specialist) => [
+                                "userId" => $specialist->id,
+                                "name" => $specialist->name,
+                                "avatar" => $specialist->avatar,
+                            ])
+                            ->values()
+                        : [],
                 ])
                 ->values()),
             "specialists" => $this->whenLoaded("specialists", fn () => $this

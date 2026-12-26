@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Enums\NotificationCategory;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -41,6 +42,19 @@ class UserResource extends JsonResource
             ])
             ->values();
 
+        // Same portal split as User::notificationCategories(), but read from
+        // the relations loaded above, so a list of users costs no extra
+        // queries per row.
+        $portal = $this->businesses->isNotEmpty() || $this->userBusinesses->isNotEmpty()
+            ? "admin"
+            : "customer";
+
+        $emailNotifications = collect(NotificationCategory::cases())
+            ->filter(fn (NotificationCategory $category) => $category->portal() === $portal)
+            ->filter(fn (NotificationCategory $category) => $this->wantsNotification($category, "email"))
+            ->map(fn (NotificationCategory $category) => $category->label())
+            ->values();
+
         return [
             "id" => $this->id,
             "name" => $this->name,
@@ -68,6 +82,10 @@ class UserResource extends JsonResource
                 ->unique()
                 ->values(),
             "twoFactorEnabled" => $this->hasTwoFactorEnabled(),
+            "pushSubscriptionsCount" => $this->push_subscriptions_count ?? $this
+                ->pushSubscriptions()
+                ->count(),
+            "emailNotifications" => $emailNotifications,
             "termsAcceptedAt" => $this->terms_accepted_at?->toDateTimeString(),
             "createdAt" => $this->created_at,
         ];

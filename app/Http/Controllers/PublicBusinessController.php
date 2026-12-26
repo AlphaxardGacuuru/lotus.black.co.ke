@@ -9,12 +9,14 @@ use App\Models\Booking;
 use App\Models\BookingTreatment;
 use App\Models\Business;
 use App\Models\Treatment;
+use App\Models\User;
 use App\Models\UserBusiness;
 use App\Services\AvailabilityService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -82,7 +84,7 @@ class PublicBusinessController extends Controller
         $treatments = $business
             ->treatments()
             ->available()
-            ->with("treatmentCategory.parent:id,name,position")
+            ->with(["treatmentCategory.parent:id,name,position", "specialists:id"])
             ->get()
             ->sortBy(fn (Treatment $treatment) => [
                 ($treatment->treatmentCategory?->parent ?? $treatment->treatmentCategory)?->position ?? PHP_INT_MAX,
@@ -100,7 +102,10 @@ class PublicBusinessController extends Controller
                 "imageCredit" => $treatment->image_credit,
                 "price" => (float) $treatment->price,
                 "durationMinutes" => $treatment->duration_minutes,
+                // How many specialists it takes at once; customers pick up to that many.
                 "specialistsRequired" => $treatment->specialists_required,
+                // Who customers pick from; empty when any specialist does it.
+                "specialistIds" => $treatment->specialists->modelKeys(),
             ]);
 
         return response([
@@ -128,7 +133,7 @@ class PublicBusinessController extends Controller
                 "specialists" => $business->customerPicksSpecialist()
                     ? $business
                         ->specialists()
-                        ->with(["user:id,name,avatar", "treatments:id"])
+                        ->with("user:id,name,avatar")
                         ->get()
                         ->sortBy("user.name")
                         ->values()
@@ -136,8 +141,6 @@ class PublicBusinessController extends Controller
                             "id" => $specialist->id,
                             "name" => $specialist->user->name,
                             "avatar" => $specialist->user->avatar,
-                            // Empty: does every treatment.
-                            "treatmentIds" => $specialist->treatments->modelKeys(),
                         ])
                     : [],
             ],
@@ -146,30 +149,21 @@ class PublicBusinessController extends Controller
 
     /**
      * The free start times on a day for the chosen treatments, where, and
-     * (when customers pick) with whom.
+     * (when customers pick) with whom for each.
      */
     public function availability(AvailabilityRequest $request, string $business): Response
     {
-        $business = $request->business();
-
-        $specialist = $request->filled("specialistId") && $business->customerPicksSpecialist()
-            ? $business
-                ->specialists()
-                ->findOrFail($request->input("specialistId"))
-            : null;
-
         $slots = $this->availability
-            ->slots($business, $request->treatments(), CarbonImmutable::parse($request->input("date")), $request->input("visitType"), $specialist)
-            ->map(fn (array $slot) => [
-                "startsAt" => $slot["startsAt"]->toIso8601String(),
-                "time" => $slot["startsAt"]->format("H:i"),
+            ->slots($request->business(), $request->treatments(), CarbonImmutable::parse($request->input("date")), $request->input("visitType"), $request->picks())
+            ->map(fn (CarbonImmutable $startsAt) => [
+                "startsAt" => $startsAt->toIso8601String(),
+                "time" => $startsAt->format("H:i"),
             ]);
 
         return response([
             "data" => [
                 "date" => $request->input("date"),
                 "durationMinutes" => $this->availability->durationOf($request->treatments()),
-                "specialistsRequired" => $this->availability->specialistsNeededFor($request->treatments()),
                 "slots" => $slots,
             ],
         ], 200);
@@ -182,7 +176,7 @@ class PublicBusinessController extends Controller
      */
     public function storeBooking(StoreBookingRequest $request, string $business): Response
     {
-        $booking = $this->service->place($request->business(), $request->validated(), $request->user());
+        $booking = $this->service->place($request->business(), $request->validated(), $request->user(), $request->picks());
 
         return response([
             "status" => true,
@@ -197,7 +191,7 @@ class PublicBusinessController extends Controller
     public function showBooking(string $id): Response
     {
         $booking = Booking::query()
-            ->with(["bookingTreatments", "specialists:id,name,avatar", "business"])
+            ->with(["bookingTreatments.specialists:id,name,avatar", "specialists:id,name,avatar", "business"])
             ->findOrFail($id);
 
         return response(["data" => $this->bookingData($booking)], 200);
@@ -223,7 +217,7 @@ class PublicBusinessController extends Controller
         return response([
             "status" => $saved,
             "message" => $message,
-            "data" => $this->bookingData($booking->load(["bookingTreatments", "specialists:id,name,avatar"])),
+            "data" => $this->bookingData($booking->load(["bookingTreatments.specialists:id,name,avatar", "specialists:id,name,avatar"])),
         ], 200);
     }
 
@@ -259,18 +253,11 @@ class PublicBusinessController extends Controller
                     "name" => $treatment->name,
                     "price" => (float) $treatment->price,
                     "durationMinutes" => $treatment->duration_minutes,
+                    "startsAt" => $treatment->starts_at?->toIso8601String(),
+                    "specialists" => $this->firstNames($treatment->specialists),
                 ])
                 ->values(),
-            // First names: anyone with the link sees this.
-            "specialists" => $booking
-                ->specialists
-                ->map(fn ($specialist) => [
-                    "name" => str($specialist->name)
-                        ->before(" ")
-                        ->toString(),
-                    "avatar" => $specialist->avatar,
-                ])
-                ->values(),
+            "specialists" => $this->firstNames($booking->specialists),
             "canCancel" => $booking->cancellableByCustomer(),
             "cancelledByCustomer" => $booking->cancelled_by !== null && $booking->cancelled_by === $booking->user_id,
             "cancellableUntil" => $booking->cancellableUntil()->toIso8601String(),
@@ -312,5 +299,24 @@ class PublicBusinessController extends Controller
                     : str($step[1])->before(" ")->toString(),
             ])
             ->all();
+    }
+
+    /**
+     * Specialists by first name, with their photos: anyone with the tracking
+     * link sees these.
+     *
+     * @param  iterable<int, User>  $specialists
+     * @return Collection<int, array{name: string, avatar: ?string}>
+     */
+    protected function firstNames(iterable $specialists): Collection
+    {
+        return collect($specialists)
+            ->map(fn (User $specialist) => [
+                "name" => str($specialist->name)
+                    ->before(" ")
+                    ->toString(),
+                "avatar" => $specialist->avatar,
+            ])
+            ->values();
     }
 }

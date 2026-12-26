@@ -213,7 +213,7 @@ export type BusinessStaff = {
 	businessId: string
 	/** Booked for treatments. */
 	isSpecialist: boolean
-	/** The treatments they do; empty for every treatment. */
+	/** The services they're ticked for; services nobody is ticked for are done by anyone. */
 	treatmentIds: string[]
 	/** Their own hours, or null for the business's. */
 	workingHours: OpeningHours | null

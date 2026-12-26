@@ -94,12 +94,14 @@ class Treatment extends Model
     }
 
     /**
-     * Specialists who listed this treatment. Specialists with none listed do
-     * every treatment too (UserBusiness::doesTreatments()).
+     * The specialists who do this service. None listed means any of the
+     * business's specialists do it (isDoneBy()). Staff who stopped being
+     * specialists don't count.
      */
     public function specialists()
     {
         return $this->belongsToMany(UserBusiness::class, "specialist_treatments")
+            ->where("user_businesses.is_specialist", true)
             ->withTimestamps();
     }
 
@@ -133,5 +135,18 @@ class Treatment extends Model
             ->where(fn (Builder $query) => $query
                 ->whereNull("treatments.treatment_category_id")
                 ->orWhereHas("treatmentCategory", fn (Builder $query) => $query->available()));
+    }
+
+    /*
+     * Custom functions
+     */
+
+    /**
+     * Whether the specialist does this service: they're linked to it, or
+     * nobody is.
+     */
+    public function isDoneBy(UserBusiness $specialist): bool
+    {
+        return $this->specialists->isEmpty() || $this->specialists->contains($specialist);
     }
 }

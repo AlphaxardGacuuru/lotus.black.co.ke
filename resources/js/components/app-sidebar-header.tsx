@@ -123,11 +123,13 @@ export function AppSidebarHeader({
 					</Link>
 				)}
 			</div>
-			{/* On admin phones the business picker and portal dropdown take their own row, at either end. */}
+			{/* On phones the business picker and portal dropdown take their own row: the picker on the left (admin only), the portal on the right. */}
 			<div
 				className={cn(
 					"flex items-center gap-2",
-					showsBusinessPicker && "w-full justify-between md:w-auto md:justify-end"
+					(showsBusinessPicker || showPortals) &&
+						"w-full md:w-auto md:justify-end",
+					showsBusinessPicker ? "justify-between" : "justify-end"
 				)}>
 				{/* Businesses Dropdown Start */}
 				{showsBusinessPicker && (

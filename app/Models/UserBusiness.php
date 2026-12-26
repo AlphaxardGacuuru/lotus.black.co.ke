@@ -58,7 +58,8 @@ class UserBusiness extends Model
     }
 
     /**
-     * The treatments a specialist listed. None listed means every treatment.
+     * The services linked to the specialist. Services nobody is linked to are
+     * done by every specialist (Treatment::isDoneBy()).
      */
     public function treatments()
     {
@@ -75,22 +76,6 @@ class UserBusiness extends Model
     /*
      * Custom functions
      */
-
-    /**
-     * Whether the specialist does every one of the treatments.
-     *
-     * @param  iterable<int, string>  $treatmentIds
-     */
-    public function doesTreatments(iterable $treatmentIds): bool
-    {
-        $listed = $this
-            ->treatments
-            ->modelKeys();
-
-        return $listed === [] || collect($treatmentIds)
-            ->diff($listed)
-            ->isEmpty();
-    }
 
     /**
      * The specialist's hours on the day: their own, or the business's when they

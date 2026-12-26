@@ -217,7 +217,7 @@ export default function BusinessList() {
 			<div className="flex justify-end">
 				<Link
 					href="/admin/businesses/create"
-					variant="solid"
+					variant="outline"
 					size="sm"
 					icon={<Plus className="size-4" />}
 					text="Add business"
@@ -251,7 +251,7 @@ export default function BusinessList() {
 						</div>
 						<Link
 							href="/admin/businesses/create"
-							variant="solid"
+							variant="outline"
 							size="sm"
 							icon={<Plus className="size-4" />}
 							text="Add your business"

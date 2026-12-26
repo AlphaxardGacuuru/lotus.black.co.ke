@@ -36,7 +36,7 @@ class BookingController extends Controller
     public function show(string $id): BookingResource
     {
         $booking = Booking::query()
-            ->with(["bookingTreatments", "specialists:id,name,avatar", "business", ...Booking::STEP_USERS])
+            ->with(["bookingTreatments.specialists:id,name,avatar", "specialists:id,name,avatar", "business", ...Booking::STEP_USERS])
             ->findOrFail($id);
 
         Gate::authorize("view", $booking);
@@ -58,7 +58,7 @@ class BookingController extends Controller
         return response([
             "status" => $saved,
             "message" => $message,
-            "data" => new BookingResource($booking->load(["bookingTreatments", "specialists:id,name,avatar", ...Booking::STEP_USERS])),
+            "data" => new BookingResource($booking->load(["bookingTreatments.specialists:id,name,avatar", "specialists:id,name,avatar", ...Booking::STEP_USERS])),
         ], 200);
     }
 }

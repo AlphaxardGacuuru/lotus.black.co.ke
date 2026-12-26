@@ -4,7 +4,9 @@ import { Trash2 } from "lucide-react"
 import { formatAmount, rawAmount } from "@/components/businesses/amounts"
 import PhotoCredit from "@/components/treatments/PhotoCredit"
 import PhotoSuggestions from "@/components/treatments/PhotoSuggestions"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import FileUploader from "@/components/ui/file-uploader"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -12,7 +14,8 @@ import { SelectField, SelectItem } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
-import type { FieldErrors } from "@/queries/businesses"
+import { useInitials } from "@/hooks/use-initials"
+import { useSpecialists, type FieldErrors } from "@/queries/businesses"
 import type {
 	TreatmentCategory,
 	Treatment,
@@ -85,6 +88,12 @@ export default function TreatmentForm({
 	const [specialistsRequired, setSpecialistsRequired] = useState(
 		String(treatment?.specialistsRequired ?? 1)
 	)
+	const [specialistIds, setSpecialistIds] = useState<string[]>(
+		treatment?.specialistIds ?? []
+	)
+	// The business's specialists, for picking who does it.
+	const { data: specialists = [] } = useSpecialists(businessId)
+	const getInitials = useInitials()
 	const [isAvailable, setIsAvailable] = useState(treatment?.isAvailable ?? true)
 	const [keepImage, setKeepImage] = useState(!!treatment?.image)
 	const [imageUploadId, setImageUploadId] = useState<number | null>(null)
@@ -101,7 +110,11 @@ export default function TreatmentForm({
 		description,
 		price: Number(price || 0),
 		durationMinutes: Number(durationMinutes || 0),
-		specialistsRequired: Number(specialistsRequired),
+		specialistsRequired: Number(specialistsRequired || 1),
+		// Only current specialists: anyone who stopped being one drops off.
+		specialistIds: specialistIds.filter((id) =>
+			specialists.some((specialist) => specialist.id === id)
+		),
 		isAvailable,
 		imageUploadId: pickedPhoto ? null : imageUploadId,
 		suggestedPhotoId: pickedPhoto?.id ?? null,
@@ -119,7 +132,8 @@ export default function TreatmentForm({
 		uploading ||
 		!name.trim() ||
 		!price ||
-		!Number(durationMinutes)
+		!Number(durationMinutes) ||
+		!Number(specialistsRequired)
 
 	return (
 		<form
@@ -127,14 +141,16 @@ export default function TreatmentForm({
 			className="space-y-4">
 			<div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
 				{/* Name Start */}
-				<Input
-					label="Name (e.g. Deep tissue massage)"
-					value={name}
-					onChange={(event) => setName(event.target.value)}
-					error={errors.name}
-					autoFocus={!treatment}
-					required
-				/>
+				<div className="sm:col-span-2">
+					<Input
+						label="Name (e.g. Deep tissue massage)"
+						value={name}
+						onChange={(event) => setName(event.target.value)}
+						error={errors.name}
+						autoFocus={!treatment}
+						required
+					/>
+				</div>
 				{/* Name End */}
 				{/* Price Start */}
 				<Input
@@ -162,16 +178,72 @@ export default function TreatmentForm({
 				/>
 				{/* Duration End */}
 				{/* Specialists Required Start */}
-				<SelectField
-					label="Specialists"
-					value={specialistsRequired}
-					onValueChange={setSpecialistsRequired}
-					error={errors.specialistsRequired}
-					helperText="Two for treatments given together, like a four-hand massage.">
-					<SelectItem value="1">One specialist</SelectItem>
-					<SelectItem value="2">Two specialists at once</SelectItem>
-				</SelectField>
+				<div className="sm:col-span-2">
+					<Input
+						label="Specialists at once (e.g. 2 for a four-hand massage)"
+						type="number"
+						inputMode="numeric"
+						min={1}
+						max={20}
+						value={specialistsRequired}
+						onChange={(event) => setSpecialistsRequired(event.target.value)}
+						error={errors.specialistsRequired}
+						helperText="Booked together for the whole service, at the price above. Customers pick who."
+						required
+					/>
+				</div>
 				{/* Specialists Required End */}
+			</div>
+			<div className="space-y-3">
+				<div>
+					<p className="text-sm font-medium">Who does it</p>
+					<p className="text-sm text-muted-foreground">
+						{specialistIds.length === 0
+							? "None ticked: any specialist can do it."
+							: Number(specialistsRequired) > specialistIds.length
+								? `It takes ${specialistsRequired} at once: tick at least ${specialistsRequired}.`
+								: "Only the ones ticked are booked for it."}
+					</p>
+				</div>
+				{specialists.length ? (
+					<div className="grid gap-3 sm:grid-cols-2">
+						{specialists.map((specialist) => (
+							<label
+								key={specialist.id}
+								className="flex items-center gap-2 text-sm">
+								{/* Specialist Start */}
+								<Checkbox
+									checked={specialistIds.includes(specialist.id)}
+									onCheckedChange={(checked) =>
+										setSpecialistIds((current) =>
+											checked === true
+												? [...current, specialist.id]
+												: current.filter((id) => id !== specialist.id)
+										)
+									}
+								/>
+								{/* Specialist End */}
+								<Avatar className="size-6">
+									<AvatarImage
+										src={specialist.avatar ?? undefined}
+										alt={specialist.name}
+									/>
+									<AvatarFallback className="text-[0.6rem]">
+										{getInitials(specialist.name)}
+									</AvatarFallback>
+								</Avatar>
+								{specialist.name}
+							</label>
+						))}
+					</div>
+				) : (
+					<p className="text-sm text-muted-foreground">
+						No specialists yet. Mark staff as specialists in Staff.
+					</p>
+				)}
+				{errors.specialistIds && (
+					<p className="text-sm text-destructive">{errors.specialistIds}</p>
+				)}
 			</div>
 			{/* Category Start */}
 			<SelectField

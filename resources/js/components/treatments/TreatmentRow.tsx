@@ -22,7 +22,7 @@ import { Switch } from "@/components/ui/switch"
 import toast from "@/lib/toast"
 import { durationText } from "@/lib/booking-time"
 import { cn } from "@/lib/utils"
-import { errorMessage } from "@/queries/businesses"
+import { errorMessage, useSpecialists } from "@/queries/businesses"
 import {
 	useDeleteTreatment,
 	useDuplicateTreatment,
@@ -52,6 +52,11 @@ export default function TreatmentRow({
 	const duplicateTreatment = useDuplicateTreatment()
 	const deleteTreatment = useDeleteTreatment()
 	const [confirmingRemove, setConfirmingRemove] = useState(false)
+	// Who does it, by first name, when it's limited to some specialists.
+	const { data: specialists = [] } = useSpecialists(treatment.businessId)
+	const doneBy = specialists
+		.filter((specialist) => treatment.specialistIds?.includes(specialist.id))
+		.map((specialist) => specialist.name.split(" ")[0])
 
 	const setAvailable = (isAvailable: boolean) =>
 		updateTreatment.mutate(
@@ -138,7 +143,9 @@ export default function TreatmentRow({
 						{treatment.isAvailable
 							? [
 									durationText(treatment.durationMinutes),
-									treatment.specialistsRequired > 1 && "2 specialists",
+									treatment.specialistsRequired > 1 &&
+										`${treatment.specialistsRequired} specialists`,
+									doneBy.length > 0 && `With ${doneBy.join(", ")}`,
 									treatment.description,
 								]
 									.filter(Boolean)

@@ -2,6 +2,7 @@ import { Link } from "@/components/ui/link"
 import {
 	Activity,
 	CalendarCheck,
+	ConciergeBell,
 	Download,
 	Gauge,
 	Home,
@@ -44,19 +45,19 @@ export const mainNavItems: NavEntry[] = [
 		icon: Home,
 	},
 	{
-		title: "Bookings",
-		href: "/admin/bookings",
-		icon: CalendarCheck,
+		title: "Businesses",
+		href: "/admin/businesses",
+		icon: Store,
 	},
 	{
 		title: "Services",
 		href: "/admin/treatments",
-		icon: Sparkles,
+		icon: ConciergeBell,
 	},
 	{
-		title: "Businesses",
-		href: "/admin/businesses",
-		icon: Store,
+		title: "Bookings",
+		href: "/admin/bookings",
+		icon: CalendarCheck,
 	},
 	{
 		title: "Staff",

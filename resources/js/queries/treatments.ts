@@ -15,8 +15,10 @@ export type Treatment = {
 	imageCredit: ImageCredit | null
 	price: number
 	durationMinutes: number
-	/** 2 for a treatment two specialists give at once. */
+	/** How many specialists it takes at once (two for a four-hand massage). */
 	specialistsRequired: number
+	/** The specialists (staff ids) who do it; empty when any of them do. */
+	specialistIds?: string[]
 	position: number
 	isAvailable: boolean
 	createdAt: string
@@ -101,6 +103,8 @@ export type TreatmentPayload = {
 	price: number
 	durationMinutes: number
 	specialistsRequired: number
+	/** The specialists (staff ids) who do it; empty for any of them. */
+	specialistIds: string[]
 	isAvailable: boolean
 	/** A photo uploaded through FileUploader, for the item to claim. */
 	imageUploadId?: number | null
@@ -117,8 +121,11 @@ export function useCreateTreatment() {
 			Axios.post<MutationResponse<Treatment>>("api/treatments", payload).then(
 				(res) => res.data
 			),
-		onSuccess: () =>
-			queryClient.invalidateQueries({ queryKey: [TREATMENTS_KEY] }),
+		onSuccess: () => {
+			queryClient.invalidateQueries({ queryKey: [TREATMENTS_KEY] })
+			// Staff show the services they do.
+			queryClient.invalidateQueries({ queryKey: ["staff"] })
+		},
 	})
 }
 
@@ -134,8 +141,11 @@ export function useUpdateTreatment() {
 				`api/treatments/${id}`,
 				payload
 			).then((res) => res.data),
-		onSuccess: () =>
-			queryClient.invalidateQueries({ queryKey: [TREATMENTS_KEY] }),
+		onSuccess: () => {
+			queryClient.invalidateQueries({ queryKey: [TREATMENTS_KEY] })
+			// Staff show the services they do.
+			queryClient.invalidateQueries({ queryKey: ["staff"] })
+		},
 	})
 }
 

@@ -26,6 +26,7 @@ import {
 	bookingStepLabel,
 	bookingTime,
 	handlingLabel,
+	treatmentWhoAndWhen,
 	type Booking,
 	type BookingStep,
 } from "@/queries/bookings"
@@ -122,6 +123,11 @@ export default function BookingDetailsSheet({
 											<span className="text-muted-foreground">
 												({durationText(treatment.durationMinutes)})
 											</span>
+											{treatmentWhoAndWhen(treatment) && (
+												<span className="block text-xs text-muted-foreground">
+													{treatmentWhoAndWhen(treatment)}
+												</span>
+											)}
 										</span>
 										<span className="tabular-nums text-muted-foreground">
 											{kes(treatment.price)}

@@ -36,7 +36,7 @@ class CustomerService extends Service
                 ->where("status", Booking::COMPLETED)
                 ->sum("total"),
             "recentBookings" => BookingResource::collection($bookings()
-                ->with(["bookingTreatments", "specialists:id,name,avatar", "business:id,name"])
+                ->with(["bookingTreatments.specialists:id,name,avatar", "specialists:id,name,avatar", "business:id,name"])
                 ->orderByDesc("starts_at")
                 ->limit(5)
                 ->get()),
@@ -56,7 +56,7 @@ class CustomerService extends Service
 
         $bookings = Booking::query()
             ->placedBy($request->user())
-            ->with(["bookingTreatments", "specialists:id,name,avatar", "business:id,name"])
+            ->with(["bookingTreatments.specialists:id,name,avatar", "specialists:id,name,avatar", "business:id,name"])
             ->when(
                 $statuses->contains("open"),
                 fn (Builder $query) => $query

@@ -28,6 +28,10 @@ import { discoverPageRoutes } from "@/router/page-routes"
 import NotFound from "@/components/not-found"
 import PwaInstallModal from "@/components/pwa-install-modal"
 import PermissionsOnboardingModal from "@/components/permissions-onboarding-modal"
+import {
+	MobileInstallGate,
+	useIsInstallGated,
+} from "@/components/mobile-install-gate"
 import toast from "@/lib/toast"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -53,7 +57,7 @@ const GUEST_ONLY = new Set([
 	"auth/two-factor-challenge",
 ])
 
-const PUBLIC = new Set(["welcome", "auth/socialite-callback", "terms", "privacy"])
+const PUBLIC = new Set(["welcome", "auth/socialite-callback", "auth/verify-email", "terms", "privacy"])
 
 /** The terms and privacy policy, readable by anyone, logged in or not. */
 const LEGAL_PAGES = new Set(["terms", "privacy"])
@@ -82,8 +86,9 @@ const discoveredRoutes: RegisteredPageRoute[] = discoverPageRoutes(
 // pulled out of RootLayout since useApp() only works inside <AppProvider>.
 function OnboardingModals() {
 	const { auth } = useApp()
+	const isInstallGated = useIsInstallGated()
 
-	if (!auth) {
+	if (!auth || isInstallGated) {
 		return null
 	}
 
@@ -103,7 +108,9 @@ function RootLayout() {
 			persistOptions={persistOptions}>
 			<AppProvider>
 				<TooltipProvider delayDuration={0}>
-					<Outlet />
+					<MobileInstallGate>
+						<Outlet />
+					</MobileInstallGate>
 				</TooltipProvider>
 				<Toaster />
 				<OnboardingModals />

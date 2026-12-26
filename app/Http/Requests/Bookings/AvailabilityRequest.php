@@ -4,18 +4,19 @@ namespace App\Http\Requests\Bookings;
 
 use App\Models\Booking;
 use App\Models\Business;
-use App\Models\Treatment;
 use Illuminate\Contracts\Validation\ValidationRule;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
 /**
- * Anyone asks when a business is free for some of its treatments on a day.
+ * Anyone asks when a business is free for some of its treatments on a day,
+ * with the specialists they picked for each.
  */
 class AvailabilityRequest extends FormRequest
 {
+    use PicksSpecialists;
+
     public function authorize(): bool
     {
         return true;
@@ -24,20 +25,6 @@ class AvailabilityRequest extends FormRequest
     public function business(): Business
     {
         return once(fn () => Business::findForCustomers($this->route("business")));
-    }
-
-    /**
-     * The chosen treatments, available ones on this business's menu only.
-     *
-     * @return Collection<int, Treatment>
-     */
-    public function treatments(): Collection
-    {
-        return once(fn () => Treatment::query()
-            ->where("business_id", $this->business()->id)
-            ->available()
-            ->whereIn("id", $this->input("treatmentIds", []))
-            ->get());
     }
 
     protected function prepareForValidation(): void
@@ -55,7 +42,7 @@ class AvailabilityRequest extends FormRequest
                 ->addDays(Booking::BOOKABLE_DAYS)
                 ->toDateString()],
             "visitType" => ["required", Rule::in(Booking::VISIT_TYPES)],
-            "specialistId" => ["nullable", "uuid"],
+            ...$this->specialistRules(),
             "treatmentIds" => ["required", "array", "min:1", "max:10"],
             "treatmentIds.*" => ["required", "uuid", "distinct"],
         ];
@@ -68,9 +55,17 @@ class AvailabilityRequest extends FormRequest
     {
         return [
             function(Validator $validator): void {
-                if ($validator->errors()->isEmpty() && $this->treatments()->count() !== count($this->input("treatmentIds"))) {
-                    $validator->errors()->add("treatmentIds", "Some of these treatments are no longer available.");
+                if ($validator->errors()->isNotEmpty()) {
+                    return;
                 }
+
+                if ($this->treatments()->count() !== count($this->input("treatmentIds"))) {
+                    $validator->errors()->add("treatmentIds", "Some of these treatments are no longer available.");
+
+                    return;
+                }
+
+                $this->validatePicks($validator);
             },
         ];
     }

@@ -3,79 +3,76 @@
 namespace App\Services;
 
 use App\Models\Booking;
+use App\Models\BookingTreatment;
 use App\Models\Business;
 use App\Models\SpecialistTimeOff;
 use App\Models\Treatment;
 use App\Models\UserBusiness;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 
 /**
- * When a business's specialists are free. A specialist is free for a booking when
- * the treatments fit in their hours (and the business's, at the business), they do
- * every treatment, they're not on time off, and no open booking holds them,
- * counting travel either side of home visits.
+ * When a business's specialists are free. A booking's treatments run one
+ * after another from its start, each with as many specialists as it takes:
+ * the ones the customer picked for it, then free specialists who do it.
  *
- * A booking takes as long as its treatments together and needs as many
- * specialists as its most demanding treatment, all held for the whole time.
+ * A specialist is free for a treatment when it fits in their hours, they do
+ * it, they're not on time off, and no open booking holds them, counting
+ * travel either side of home visits. At the business, the business must be
+ * open for the whole booking.
  */
 class AvailabilityService
 {
     /**
-     * The start times on the date with enough specialists free, each with
-     * who's free. With a specialist given, only times they're free.
+     * The start times on the date when every treatment can be covered, with
+     * the specialists picked for each (treatment id => user business ids).
      *
-     * @param  Collection<int, Treatment>  $treatments
-     * @return Collection<int, array{startsAt: CarbonImmutable, specialistIds: array<int, string>}>
+     * @param  Collection<int, Treatment>  $treatments  In the order they run.
+     * @param  array<string, array<int, string>>  $picks
+     * @return Collection<int, CarbonImmutable>
      */
-    public function slots(Business $business, Collection $treatments, CarbonInterface $date, string $visitType, ?UserBusiness $specialist = null): Collection
-    {
+    public function slots(
+        Business $business,
+        Collection $treatments,
+        CarbonInterface $date,
+        string $visitType,
+        array $picks = []
+    ): Collection {
         $day = CarbonImmutable::parse($date->format("Y-m-d"), $date->getTimezone());
         $context = $this->context($business, $treatments, $day, $visitType);
         $earliest = now()->addMinutes(Booking::MIN_NOTICE_MINUTES);
 
         return collect(range(0, 24 * 60 - Booking::SLOT_MINUTES, Booking::SLOT_MINUTES))
-            ->map(fn (int $minutes) => $day->addMinutes($minutes))
-            ->filter(fn (CarbonImmutable $startsAt) => $startsAt->greaterThanOrEqualTo($earliest))
-            ->map(fn (CarbonImmutable $startsAt) => [
-                "startsAt" => $startsAt,
-                "specialistIds" => $this
-                    ->free($context, $startsAt)
-                    ->pluck("id")
-                    ->all(),
-            ])
-            ->filter(fn (array $slot) => count($slot["specialistIds"]) >= $context["needed"]
-                && (! $specialist || in_array($specialist->id, $slot["specialistIds"], true)))
+            ->map(fn(int $minutes) => $day->addMinutes($minutes))
+            ->filter(fn(CarbonImmutable $startsAt) => $startsAt->greaterThanOrEqualTo($earliest))
+            ->filter(fn(CarbonImmutable $startsAt) => $this->plan($context, $startsAt, $picks) !== null)
             ->values();
     }
 
     /**
-     * The specialists to book for a start time: the one the customer picked
-     * (when they did) and then whoever has the least booked that day. Null
-     * when not enough of them are free.
+     * The treatments laid out from the start time, each with the specialists
+     * to book: the ones picked for it, then (for as many as it takes) the free
+     * specialists who do it with the least booked that day (whoever did the
+     * treatment before comes first, so the customer isn't handed over). Null
+     * when a treatment can't be covered.
      *
-     * @param  Collection<int, Treatment>  $treatments
-     * @return Collection<int, UserBusiness>|null
+     * @param  Collection<int, Treatment>  $treatments  In the order they run.
+     * @param  array<string, array<int, string>>  $picks
+     * @return Collection<int, array{treatment: Treatment, startsAt: CarbonImmutable, endsAt: CarbonImmutable, specialists: Collection<int, UserBusiness>}>|null
      */
-    public function assign(Business $business, Collection $treatments, CarbonInterface $startsAt, string $visitType, ?UserBusiness $preferred = null): ?Collection
-    {
+    public function assign(
+        Business $business,
+        Collection $treatments,
+        CarbonInterface $startsAt,
+        string $visitType,
+        array $picks = []
+    ): ?Collection {
         $startsAt = CarbonImmutable::instance($startsAt);
         $context = $this->context($business, $treatments, $startsAt->startOfDay(), $visitType);
-        $free = $this->free($context, $startsAt);
 
-        if ($free->count() < $context["needed"] || ($preferred && ! $free->contains("id", $preferred->id))) {
-            return null;
-        }
-
-        return $free
-            ->sortBy(fn (UserBusiness $specialist) => [
-                $specialist->id === $preferred?->id ? 0 : 1,
-                $context["bookedMinutes"][$specialist->user_id] ?? 0,
-                $specialist->user->name,
-            ])
-            ->take($context["needed"])
-            ->values();
+        return $this->plan($context, $startsAt, $picks);
     }
 
     /**
@@ -89,36 +86,27 @@ class AvailabilityService
     }
 
     /**
-     * How many specialists the treatments need at once.
+     * Everything needed to check specialists on a day, loaded once: the
+     * business's specialists, who does each treatment, their time off, and
+     * the windows open bookings hold them for.
      *
      * @param  Collection<int, Treatment>  $treatments
+     * @return array{business: Business, day: CarbonImmutable, visitType: string, treatments: EloquentCollection<int, Treatment>, duration: int, travel: int, specialists: EloquentCollection<int, UserBusiness>, timeOffs: Collection<string, Collection<int, SpecialistTimeOff>>, held: Collection<string, Collection<int, array{0: CarbonInterface, 1: CarbonInterface}>>, bookedMinutes: array<string, int>}
      */
-    public function specialistsNeededFor(Collection $treatments): int
-    {
-        return (int) max(1, $treatments->max("specialists_required"));
-    }
-
-    /**
-     * Everything needed to check specialists on a day, loaded once: who could
-     * do the treatments, their time off, and the windows open bookings hold
-     * them for.
-     *
-     * @param  Collection<int, Treatment>  $treatments
-     * @return array{business: Business, day: CarbonImmutable, visitType: string, duration: int, needed: int, travel: int, specialists: Collection<int, UserBusiness>, timeOffs: Collection<string, Collection<int, SpecialistTimeOff>>, held: Collection<string, Collection<int, array{0: CarbonInterface, 1: CarbonInterface}>>, bookedMinutes: array<string, int>}
-     */
-    protected function context(Business $business, Collection $treatments, CarbonImmutable $day, string $visitType): array
-    {
-        $travel = $business->home_visit_travel_minutes;
+    protected function context(
+        Business $business,
+        Collection $treatments,
+        CarbonImmutable $day,
+        string $visitType
+    ): array {
         // Wide enough for treatments running past midnight and travel.
         $from = $day->subDay();
         $until = $day->addDays(2);
 
         $specialists = $business
             ->specialists()
-            ->with(["user:id,name", "treatments:id", "business"])
-            ->get()
-            ->filter(fn (UserBusiness $specialist) => $specialist->doesTreatments($treatments->modelKeys()))
-            ->values();
+            ->with(["user:id,name", "business"])
+            ->get();
 
         $timeOffs = SpecialistTimeOff::query()
             ->whereIn("user_business_id", $specialists->modelKeys())
@@ -127,36 +115,37 @@ class AvailabilityService
             ->get()
             ->groupBy("user_business_id");
 
-        $bookings = Booking::query()
-            ->with(["business", "specialists:id"])
-            ->overlapping($from, $until)
-            ->whereHas("specialists", fn ($query) => $query->whereIn("users.id", $specialists->pluck("user_id")))
+        $booked = BookingTreatment::query()
+            ->with(["booking.business", "specialists:id"])
+            ->whereHas("booking", fn($query) => $query->overlapping($from, $until))
+            ->whereHas("specialists", fn($query) => $query->whereIn("users.id", $specialists->pluck("user_id")))
             ->get();
 
         // Each specialist's held windows, from bookings at any business they work at.
-        $held = $bookings
-            ->flatMap(fn (Booking $booking) => $booking
+        $held = $booked
+            ->flatMap(fn(BookingTreatment $treatment) => $treatment
                 ->specialists
-                ->map(fn ($user) => [$user->id, $booking->blockedWindow()]))
-            ->groupBy(fn (array $entry) => $entry[0])
-            ->map(fn (Collection $entries) => $entries->pluck(1));
+                ->map(fn($user) => [$user->id, $treatment->blockedWindow()]))
+            ->groupBy(fn(array $entry) => $entry[0])
+            ->map(fn(Collection $entries) => $entries->pluck(1));
 
-        $bookedMinutes = $bookings
-            ->filter(fn (Booking $booking) => $booking->starts_at->isSameDay($day))
-            ->flatMap(fn (Booking $booking) => $booking
+        $bookedMinutes = $booked
+            ->filter(fn(BookingTreatment $treatment) => $treatment->starts_at->isSameDay($day))
+            ->flatMap(fn(BookingTreatment $treatment) => $treatment
                 ->specialists
-                ->map(fn ($user) => [$user->id, $booking->durationMinutes()]))
-            ->groupBy(fn (array $entry) => $entry[0])
-            ->map(fn (Collection $entries) => $entries->sum(1))
+                ->map(fn($user) => [$user->id, $treatment->duration_minutes]))
+            ->groupBy(fn(array $entry) => $entry[0])
+            ->map(fn(Collection $entries) => $entries->sum(1))
             ->all();
 
         return [
             "business" => $business,
             "day" => $day,
             "visitType" => $visitType,
+            "treatments" => EloquentCollection::make($treatments->values()->all())
+                ->loadMissing("specialists:id"),
             "duration" => $this->durationOf($treatments),
-            "needed" => $this->specialistsNeededFor($treatments),
-            "travel" => $visitType === Booking::HOME_VISIT ? $travel : 0,
+            "travel" => $visitType === Booking::HOME_VISIT ? $business->home_visit_travel_minutes : 0,
             "specialists" => $specialists,
             "timeOffs" => $timeOffs,
             "held" => $held,
@@ -165,35 +154,87 @@ class AvailabilityService
     }
 
     /**
-     * The specialists free for the treatments starting then.
+     * The treatments laid out from the start time with their specialists, or
+     * null when one of them can't be covered (see assign()).
      *
      * @param  array<string, mixed>  $context
-     * @return Collection<int, UserBusiness>
+     * @param  array<string, array<int, string>>  $picks
+     * @return Collection<int, array{treatment: Treatment, startsAt: CarbonImmutable, endsAt: CarbonImmutable, specialists: Collection<int, UserBusiness>}>|null
      */
-    protected function free(array $context, CarbonImmutable $startsAt): Collection
+    protected function plan(array $context, CarbonImmutable $startsAt, array $picks): ?Collection
     {
-        $endsAt = $startsAt->addMinutes($context["duration"]);
-
-        // At the business, the business must be open for the whole treatment.
-        if ($context["visitType"] === Booking::ON_SITE
-            && ! $this->fitsHours($context["business"]->bookingHoursOn($context["day"]), $context["day"], $startsAt, $endsAt)) {
-            return collect();
+        // At the business, the business must be open for the whole booking.
+        if (
+            $context["visitType"] === Booking::ON_SITE
+            && ! $this->fitsHours($context["business"]->bookingHoursOn($context["day"]), $context["day"], $startsAt, $startsAt->addMinutes($context["duration"]))
+        ) {
+            return null;
         }
 
+        return $context["treatments"]->reduce(function (?Collection $planned, Treatment $treatment) use ($context, $startsAt, $picks): ?Collection {
+            if ($planned === null) {
+                return null;
+            }
+
+            $from = $planned->isNotEmpty()
+                ? $planned->last()["endsAt"]
+                : $startsAt;
+            $until = $from->addMinutes($treatment->duration_minutes);
+            $picked = collect($picks[$treatment->id] ?? []);
+            $before = $planned->last()["specialists"] ?? collect();
+
+            $free = $context["specialists"]->filter(fn(UserBusiness $specialist) => $treatment->isDoneBy($specialist)
+                && $this->isFree($context, $specialist, $from, $until));
+
+            // Everyone picked must be free; the rest are filled in.
+            if ($free->whereIn("id", $picked)->count() !== $picked->count()) {
+                return null;
+            }
+
+            $specialists = $free
+                ->sortBy(fn(UserBusiness $specialist) => [
+                    $picked->contains($specialist->id) ? 0 : 1,
+                    $before->contains("id", $specialist->id) ? 0 : 1,
+                    $context["bookedMinutes"][$specialist->user_id] ?? 0,
+                    $specialist->user->name,
+                ])
+                ->take($treatment->specialists_required)
+                ->values();
+
+            if ($specialists->count() !== $treatment->specialists_required) {
+                return null;
+            }
+
+            return $planned->push([
+                "treatment" => $treatment,
+                "startsAt" => $from,
+                "endsAt" => $until,
+                "specialists" => $specialists,
+            ]);
+        }, collect());
+    }
+
+    /**
+     * Whether the specialist can take a treatment then: it's in their hours,
+     * they're not on time off, and no open booking holds them (with travel
+     * either side of a home visit).
+     *
+     * @param  array<string, mixed>  $context
+     */
+    protected function isFree(array $context, UserBusiness $specialist, CarbonImmutable $startsAt, CarbonImmutable $endsAt): bool
+    {
         $heldFrom = $startsAt->subMinutes($context["travel"]);
         $heldUntil = $endsAt->addMinutes($context["travel"]);
 
-        return $context["specialists"]
-            ->filter(fn (UserBusiness $specialist) => $this->fitsHours($specialist->hoursOn($context["day"]), $context["day"], $startsAt, $endsAt))
-            ->reject(fn (UserBusiness $specialist) => $context["timeOffs"]
+        return $this->fitsHours($specialist->hoursOn($context["day"]), $context["day"], $startsAt, $endsAt)
+            && ! $context["timeOffs"]
                 ->get($specialist->id, collect())
-                ->contains(fn (SpecialistTimeOff $timeOff) => $timeOff->starts_at->lessThan($endsAt)
-                    && $timeOff->ends_at->greaterThan($startsAt)))
-            ->reject(fn (UserBusiness $specialist) => $context["held"]
+                ->contains(fn(SpecialistTimeOff $timeOff) => $timeOff->starts_at->lessThan($endsAt)
+                    && $timeOff->ends_at->greaterThan($startsAt))
+            && ! $context["held"]
                 ->get($specialist->user_id, collect())
-                ->contains(fn (array $window) => $window[0]->lessThan($heldUntil)
-                    && $window[1]->greaterThan($heldFrom)))
-            ->values();
+                ->contains(fn(array $window) => $window[0]->lessThan($heldUntil)
+                    && $window[1]->greaterThan($heldFrom));
     }
 
     /**

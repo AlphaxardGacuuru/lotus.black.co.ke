@@ -70,6 +70,15 @@ type Column = {
 	avatar: string | null
 }
 
+/** Where a booking sits in a specialist's column: the treatments they do in it. */
+type Block = {
+	booking: Booking
+	startsAt: string
+	endsAt: string
+	/** The treatments' names. */
+	treatments: string[]
+}
+
 const UNASSIGNED: Column = {
 	id: "unassigned",
 	name: "Unassigned",
@@ -137,14 +146,60 @@ export default function BookingBoard({ businessId }: { businessId?: string }) {
 			: []),
 	]
 
-	const columnBookings = (column: Column) =>
-		onGrid.filter((booking) =>
-			column.id === UNASSIGNED.id
-				? !booking.specialists?.length
-				: booking.specialists?.some(
-						(specialist) => specialist.userId === column.id
-					)
-		)
+	// A column's part of each booking: the runs of treatments its specialist
+	// does, or the whole booking when it doesn't say who does what.
+	const columnBlocks = (column: Column): Block[] =>
+		onGrid
+			.filter((booking) =>
+				column.id === UNASSIGNED.id
+					? !booking.specialists?.length
+					: booking.specialists?.some(
+							(specialist) => specialist.userId === column.id
+						)
+			)
+			.flatMap((booking) => {
+				const theirs = booking.treatments.filter(
+					(treatment) =>
+						treatment.startsAt &&
+						treatment.endsAt &&
+						treatment.specialists?.some(
+							(specialist) => specialist.userId === column.id
+						)
+				)
+
+				if (theirs.length === 0) {
+					return [
+						{
+							booking,
+							startsAt: booking.startsAt,
+							endsAt: booking.endsAt,
+							treatments: booking.treatments.map((treatment) => treatment.name),
+						},
+					]
+				}
+
+				return theirs.reduce<Block[]>((blocks, treatment) => {
+					const last = blocks.at(-1)
+
+					// Straight on from their last treatment: one block.
+					if (last && last.endsAt === treatment.startsAt) {
+						last.endsAt = treatment.endsAt as string
+						last.treatments.push(treatment.name)
+
+						return blocks
+					}
+
+					return [
+						...blocks,
+						{
+							booking,
+							startsAt: treatment.startsAt as string,
+							endsAt: treatment.endsAt as string,
+							treatments: [treatment.name],
+						},
+					]
+				}, [])
+			})
 
 	const gridStarts = Math.min(
 		DAY_STARTS * 60,
@@ -332,16 +387,16 @@ export default function BookingBoard({ businessId }: { businessId?: string }) {
 													style={{ height: 60 * PX_PER_MINUTE }}
 												/>
 											))}
-											{columnBookings(column).map((booking) => {
-												const starts = minuteOfDay(booking.startsAt)
+											{columnBlocks(column).map(({ booking, ...block }) => {
+												const starts = minuteOfDay(block.startsAt)
 												const ends =
-													nairobiDate(booking.endsAt) === date
-														? minuteOfDay(booking.endsAt)
+													nairobiDate(block.endsAt) === date
+														? minuteOfDay(block.endsAt)
 														: 24 * 60
 
 												return (
 													<button
-														key={booking.id}
+														key={`${booking.id}-${block.startsAt}`}
 														type="button"
 														onClick={() => setOpenBookingId(booking.id)}
 														className={cn(
@@ -356,15 +411,13 @@ export default function BookingBoard({ businessId }: { businessId?: string }) {
 															),
 														}}>
 														<p className="font-semibold tabular-nums">
-															{timeRangeText(booking.startsAt, booking.endsAt)}
+															{timeRangeText(block.startsAt, block.endsAt)}
 														</p>
 														<p className="truncate font-medium">
 															{booking.customerName}
 														</p>
 														<p className="truncate text-muted-foreground">
-															{booking.treatments
-																.map((treatment) => treatment.name)
-																.join(", ")}
+															{block.treatments.join(", ")}
 														</p>
 														{booking.visitType === "home_visit" && (
 															<p className="flex items-center gap-1 truncate text-muted-foreground">

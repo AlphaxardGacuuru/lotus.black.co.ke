@@ -3,9 +3,9 @@ import {
 	ArrowRight,
 	BellRing,
 	CalendarCheck,
+	ConciergeBell,
 	Link2,
 	Smartphone,
-	Sparkles,
 	Store,
 	Users,
 } from "lucide-react"
@@ -21,7 +21,7 @@ type Feature = { icon: LucideIcon; title: string; body: string }
 
 const STEPS: Feature[] = [
 	{
-		icon: Sparkles,
+		icon: ConciergeBell,
 		title: "List your services",
 		body: "Add your massages, facials, nails or hair, with what each costs and how long it takes. Then add your specialists and their hours.",
 	},
@@ -198,7 +198,7 @@ export default function Welcome() {
 					{auth ? (
 						<Link
 							href="/admin/dashboard"
-							variant="solid"
+							variant="outline"
 							size="sm"
 							text="Dashboard"
 						/>
@@ -212,7 +212,7 @@ export default function Welcome() {
 							/>
 							<Link
 								href="/register"
-								variant="solid"
+								variant="outline"
 								size="sm"
 								text="Get started"
 							/>
@@ -240,7 +240,7 @@ export default function Welcome() {
 					<div className="flex flex-wrap gap-3">
 						<Link
 							href="/customer/dashboard"
-							variant="solid"
+							variant="outline"
 							size="lg">
 							View businesses
 							<ArrowRight className="size-4" />

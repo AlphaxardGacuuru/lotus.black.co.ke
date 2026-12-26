@@ -29,6 +29,77 @@ class TreatmentTest extends TestCase
             ->assertJsonPath('data.isAvailable', true);
     }
 
+    public function test_an_owner_picks_which_specialists_do_a_service(): void
+    {
+        $owner = $this->owner();
+        $business = $this->businessFor($owner);
+        $wanjiru = $this->specialistOn($business, 'Wanjiru Kamau');
+        $akinyi = $this->specialistOn($business, 'Akinyi Wambui');
+        $elsewhere = $this->specialistOn($this->businessFor($this->owner()));
+
+        $id = $this->actingAs($owner, 'sanctum')
+            ->postJson('/api/treatments', [
+                'businessId' => $business->id,
+                'name' => 'Four-hand massage',
+                'price' => 6000,
+                'durationMinutes' => 60,
+                'specialistIds' => [$wanjiru->id, $elsewhere->id],
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.specialistIds', [$wanjiru->id])
+            ->json('data.id');
+
+        $this->putJson("/api/treatments/{$id}", ['specialistIds' => [$akinyi->id]])
+            ->assertOk()
+            ->assertJsonPath('data.specialistIds', [$akinyi->id]);
+
+        // The staff form sees the same link.
+        $this->assertSame([$id], $akinyi->treatments()->pluck('treatments.id')->all());
+        $this->assertSame([], $wanjiru->treatments()->pluck('treatments.id')->all());
+
+        // Nobody linked: any specialist does it.
+        $this->putJson("/api/treatments/{$id}", ['specialistIds' => []])
+            ->assertOk()
+            ->assertJsonPath('data.specialistIds', []);
+    }
+
+    public function test_a_service_for_several_specialists_needs_that_many_ticked(): void
+    {
+        $owner = $this->owner();
+        $business = $this->businessFor($owner);
+        $wanjiru = $this->specialistOn($business, 'Wanjiru Kamau');
+        $akinyi = $this->specialistOn($business, 'Akinyi Wambui');
+
+        $this->actingAs($owner, 'sanctum')
+            ->postJson('/api/treatments', [
+                'businessId' => $business->id,
+                'name' => 'Four-hand massage',
+                'price' => 6000,
+                'durationMinutes' => 60,
+                'specialistsRequired' => 4,
+                'specialistIds' => [$wanjiru->id, $akinyi->id],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['specialistIds' => 'It takes 4 specialists at once. Tick at least 4, or none so any specialist can do it.']);
+
+        $id = $this->postJson('/api/treatments', [
+            'businessId' => $business->id,
+            'name' => 'Four-hand massage',
+            'price' => 6000,
+            'durationMinutes' => 60,
+            'specialistsRequired' => 2,
+            'specialistIds' => [$wanjiru->id, $akinyi->id],
+        ])
+            ->assertCreated()
+            ->assertJsonPath('data.specialistsRequired', 2)
+            ->json('data.id');
+
+        // Raising it past who's ticked is turned away too.
+        $this->putJson("/api/treatments/{$id}", ['specialistsRequired' => 3])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['specialistIds']);
+    }
+
     public function test_an_item_needs_a_name_and_a_price(): void
     {
         $owner = $this->owner();

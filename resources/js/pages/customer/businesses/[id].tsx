@@ -18,7 +18,7 @@ import {
 	MapPin,
 	Phone,
 	Plus,
-	Sparkles,
+	Store,
 	Users,
 } from "lucide-react"
 import GoogleIcon from "@/components/google-icon"
@@ -56,7 +56,11 @@ import { Head } from "@/lib/spa"
 import toast from "@/lib/toast"
 import type { VisitType } from "@/queries/bookings"
 import { useLastBooking } from "@/queries/customer"
-import { errorMessage, fieldErrors, type FieldErrors } from "@/queries/businesses"
+import {
+	errorMessage,
+	fieldErrors,
+	type FieldErrors,
+} from "@/queries/businesses"
 import {
 	CUSTOMER_STORAGE_KEY,
 	serviceFeeFor,
@@ -66,6 +70,7 @@ import {
 	type PublicBusiness,
 	type PublicSpecialist,
 	type PublicTreatment,
+	type SpecialistPicks,
 } from "@/queries/public"
 import { withReferral } from "@/queries/referrals"
 
@@ -80,7 +85,7 @@ const EMPTY_CUSTOMER: Customer = {
 	address: "",
 }
 
-/** "Any available" in the specialist picker. */
+/** "Any available" in a treatment's specialist picker. */
 const ANY_SPECIALIST = "any"
 
 /** The chosen option of a toggle takes the primary colour. */
@@ -89,6 +94,9 @@ const CHOSEN_TOGGLE =
 
 /** A row of separate choices (days, times, specialists), each its own rounded chip. */
 const CHIP = "rounded-md! border-l! data-[variant=outline]:border-l! shadow-xs"
+
+/** A specialist choice: a big photo over the first name, so customers can see who they're picking. */
+const SPECIALIST_TILE = "h-auto w-20 flex-col gap-1.5 px-1 py-2.5 text-xs"
 
 /** The weekday of a Y-m-d date, as opening hours are keyed. */
 function weekdayOf(date: string): Day {
@@ -130,7 +138,7 @@ type Draft = {
 	customer: Customer
 	notes: string
 	visitType?: VisitType
-	specialistId: string
+	specialistIds?: SpecialistPicks
 	date: string
 	startsAt: string | null
 	paymentMethod: string
@@ -168,12 +176,16 @@ function clearDraft(businessId: string): void {
 	}
 }
 
-/** Whether the specialist does every chosen treatment (none listed means all). */
-function doesAll(specialist: PublicSpecialist, treatmentIds: string[]): boolean {
-	return (
-		specialist.treatmentIds.length === 0 ||
-		treatmentIds.every((id) => specialist.treatmentIds.includes(id))
-	)
+/** The specialists who do the treatment: the ones linked to it, or everyone when none are. */
+function specialistsFor(
+	treatment: PublicTreatment,
+	specialists: PublicSpecialist[]
+): PublicSpecialist[] {
+	return treatment.specialistIds.length === 0
+		? specialists
+		: specialists.filter((specialist) =>
+				treatment.specialistIds.includes(specialist.id)
+			)
 }
 
 /** Whether the business could be open on the date for this kind of visit. */
@@ -270,7 +282,7 @@ function TreatmentRow({
 }
 
 /**
- * A business's booking page: pick treatments, where, a specialist (when the business
+ * A business's booking page: pick treatments, where, who does each (when the business
  * lets customers choose), a day and a free time, then book. Booking needs
  * an account: Google's One Tap offers one while the customer chooses, and
  * otherwise the book button signs them in with Google and brings them back
@@ -296,8 +308,8 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	const [visitChoice, setVisitChoice] = useState<VisitType | null>(
 		resumed?.visitType ?? null
 	)
-	const [specialistChoice, setSpecialistChoice] = useState(
-		resumed?.specialistId ?? ANY_SPECIALIST
+	const [pickChoice, setPickChoice] = useState<SpecialistPicks>(
+		() => resumed?.specialistIds ?? {}
 	)
 	const [date, setDate] = useState(() => resumed?.date ?? nairobiDate())
 	const [startsAt, setStartsAt] = useState<string | null>(
@@ -329,16 +341,14 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 		[business]
 	)
 
+	// In the business's order, which is the order they run in.
 	const chosen = (business?.treatments ?? []).filter((treatment) =>
 		treatmentIds.includes(treatment.id)
 	)
+	const chosenIds = chosen.map((treatment) => treatment.id)
 	const duration = chosen.reduce(
 		(total, treatment) => total + treatment.durationMinutes,
 		0
-	)
-	const specialistsNeeded = Math.max(
-		1,
-		...chosen.map((treatment) => treatment.specialistsRequired)
 	)
 	const subtotal = chosen.reduce(
 		(total, treatment) => total + treatment.price,
@@ -354,31 +364,58 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 		visitChoice && visitTypes.includes(visitChoice)
 			? visitChoice
 			: (visitTypes[0] ?? "on_site")
-	const homeVisitFee = visitType === "home_visit" ? (business?.homeVisitFee ?? 0) : 0
+	const homeVisitFee =
+		visitType === "home_visit" ? (business?.homeVisitFee ?? 0) : 0
 	const serviceFee = serviceFeeFor(business?.serviceFee, subtotal)
 	const total = subtotal + homeVisitFee + serviceFee
 
-	// Only specialists who do everything chosen; a pick that no longer fits
-	// goes back to anyone.
-	const specialists = (business?.specialists ?? []).filter((specialist) =>
-		doesAll(specialist, treatmentIds)
-	)
-	const specialistId = specialists.some(
-		(specialist) => specialist.id === specialistChoice
-	)
-		? specialistChoice
-		: ANY_SPECIALIST
+	// Who the customer picked for each chosen treatment, keeping only
+	// specialists who still do it; none picked goes to whoever's free.
 	const picksSpecialist =
-		business?.specialistSelection === "customer" && specialists.length > 0
+		business?.specialistSelection === "customer" &&
+		(business?.specialists.length ?? 0) > 0
+	const picks: SpecialistPicks = picksSpecialist
+		? Object.fromEntries(
+				chosen
+					.map((treatment): [string, string[]] => [
+						treatment.id,
+						(pickChoice[treatment.id] ?? []).filter((id) =>
+							specialistsFor(treatment, business?.specialists ?? []).some(
+								(specialist) => specialist.id === id
+							)
+						),
+					])
+					.filter(([, ids]) => ids.length > 0)
+			)
+		: {}
+	const hasPicks = Object.keys(picks).length > 0
+
+	/**
+	 * A treatment's chips changed: "Any available" clears its picks, and a
+	 * pick past how many it takes replaces the earliest.
+	 */
+	const pick = (treatment: PublicTreatment, values: string[]) => {
+		const current = picks[treatment.id] ?? []
+
+		setPickChoice((choices) => ({
+			...choices,
+			[treatment.id]:
+				values.includes(ANY_SPECIALIST) && current.length > 0
+					? []
+					: values
+							.filter((value) => value !== ANY_SPECIALIST)
+							.slice(-treatment.specialistsRequired),
+		}))
+	}
 
 	const availability = useAvailability(
 		id,
-		business && treatmentIds.length > 0
+		business && chosenIds.length > 0
 			? {
 					date,
 					visitType,
-					specialistId: specialistId === ANY_SPECIALIST ? null : specialistId,
-					treatmentIds,
+					treatmentIds: chosenIds,
+					specialistIds: picks,
 				}
 			: null
 	)
@@ -451,7 +488,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 			customer,
 			notes,
 			visitType,
-			specialistId,
+			specialistIds: picks,
 			date,
 			startsAt: chosenSlot?.startsAt ?? null,
 			paymentMethod,
@@ -479,8 +516,8 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 				notes,
 				paymentMethod,
 				startsAt: at,
-				specialistId: specialistId === ANY_SPECIALIST ? null : specialistId,
-				treatmentIds,
+				treatmentIds: chosenIds,
+				specialistIds: picks,
 				terms: termsAccepted,
 			},
 			{
@@ -632,11 +669,13 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 							</span>
 						)}
 					</div>
-					{business.description && <p className="text-sm">{business.description}</p>}
+					{business.description && (
+						<p className="text-sm">{business.description}</p>
+					)}
 					{!business.isTakingBookings && (
 						<p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-							{business.name} isn't taking bookings right now. Check back later, or
-							call them.
+							{business.name} isn't taking bookings right now. Check back later,
+							or call them.
 						</p>
 					)}
 					{business.openingHours && (
@@ -772,7 +811,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 											<ToggleGroupItem
 												value="on_site"
 												className={cn("flex-1", CHOSEN_TOGGLE)}>
-												<Sparkles className="size-4" />
+												<Store className="size-4" />
 												At {business.name}
 											</ToggleGroupItem>
 											<ToggleGroupItem
@@ -816,51 +855,86 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 								)}
 
 								{picksSpecialist && (
-									<div className="space-y-2">
-										<p className="text-sm font-medium">
-											{specialistsNeeded > 1
-												? "Your specialist (we'll add a second)"
-												: "Your specialist"}
-										</p>
-										{/* Specialist Start */}
-										<ToggleGroup
-											type="single"
-											variant="outline"
-											value={specialistId}
-											onValueChange={(value) =>
-												value && setSpecialistChoice(value)
-											}
-											className="flex flex-wrap justify-start gap-2">
-											<ToggleGroupItem
-												value={ANY_SPECIALIST}
-												className={cn(CHIP, CHOSEN_TOGGLE)}>
-												<Users className="size-4" />
-												Any available
-											</ToggleGroupItem>
-											{specialists.map((specialist) => (
-												<ToggleGroupItem
-													key={specialist.id}
-													value={specialist.id}
-													className={cn(CHIP, CHOSEN_TOGGLE)}>
-													<Avatar className="size-5">
-														<AvatarImage
-															src={specialist.avatar ?? undefined}
-															alt={specialist.name}
-														/>
-														<AvatarFallback className="text-[0.6rem]">
-															{getInitials(specialist.name)}
-														</AvatarFallback>
-													</Avatar>
-													{specialist.name.split(" ")[0]}
-												</ToggleGroupItem>
-											))}
-										</ToggleGroup>
-										{/* Specialist End */}
-										{errors.specialistId && (
-											<p className="text-sm text-destructive">
-												{errors.specialistId}
+									<div className="space-y-4">
+										<div>
+											<p className="text-sm font-medium">Who would you like?</p>
+											<p className="text-sm text-muted-foreground">
+												Pick who does each service, or leave it on Any
+												available.
 											</p>
-										)}
+										</div>
+										{chosen.map((treatment) => (
+											<div
+												key={treatment.id}
+												className="space-y-2">
+												<p className="text-sm">
+													{treatment.name}
+													{treatment.specialistsRequired > 1 && (
+														<span className="text-muted-foreground">
+															{" "}
+															· pick up to {treatment.specialistsRequired}
+														</span>
+													)}
+												</p>
+												{/* Specialists Start */}
+												<ToggleGroup
+													type="multiple"
+													variant="outline"
+													aria-label={`Specialists for ${treatment.name}`}
+													value={
+														picks[treatment.id]?.length
+															? picks[treatment.id]
+															: [ANY_SPECIALIST]
+													}
+													onValueChange={(values) => pick(treatment, values)}
+													className="flex flex-wrap justify-start gap-2">
+													<ToggleGroupItem
+														value={ANY_SPECIALIST}
+														className={cn(
+															CHIP,
+															CHOSEN_TOGGLE,
+															SPECIALIST_TILE
+														)}>
+														<span className="flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground">
+															<Users className="size-6" />
+														</span>
+														Any available
+													</ToggleGroupItem>
+													{specialistsFor(treatment, business.specialists).map(
+														(specialist) => (
+															<ToggleGroupItem
+																key={specialist.id}
+																value={specialist.id}
+																className={cn(
+																	CHIP,
+																	CHOSEN_TOGGLE,
+																	SPECIALIST_TILE
+																)}>
+																<Avatar className="size-14">
+																	<AvatarImage
+																		src={specialist.avatar ?? undefined}
+																		alt={specialist.name}
+																		className="object-cover"
+																	/>
+																	<AvatarFallback className="text-base text-muted-foreground">
+																		{getInitials(specialist.name)}
+																	</AvatarFallback>
+																</Avatar>
+																<span className="w-full truncate">
+																	{specialist.name.split(" ")[0]}
+																</span>
+															</ToggleGroupItem>
+														)
+													)}
+												</ToggleGroup>
+												{/* Specialists End */}
+												{errors[`specialistIds.${treatment.id}`] && (
+													<p className="text-sm text-destructive">
+														{errors[`specialistIds.${treatment.id}`]}
+													</p>
+												)}
+											</div>
+										))}
 									</div>
 								)}
 
@@ -912,11 +986,9 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 									) : slots.length === 0 ? (
 										<p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
 											No free times on this day
-											{specialistId !== ANY_SPECIALIST && " with this specialist"}.
-											Try another day
-											{specialistId !== ANY_SPECIALIST &&
-												" or any available specialist"}
-											.
+											{hasPicks && " with the specialists you picked"}. Try
+											another day
+											{hasPicks && " or Any available"}.
 										</p>
 									) : (
 										<>

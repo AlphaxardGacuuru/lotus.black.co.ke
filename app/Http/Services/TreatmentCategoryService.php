@@ -25,12 +25,15 @@ class TreatmentCategoryService extends Service
             ->topLevel()
             ->with([
                 "treatments.treatmentCategory:id,name",
+                "treatments.specialists:id",
                 "subcategories.treatments.treatmentCategory:id,name",
+                "subcategories.treatments.specialists:id",
             ])
             ->get();
 
         $uncategorised = $business
             ->treatments()
+            ->with("specialists:id")
             ->whereNull("treatment_category_id")
             ->orderBy("position")
             ->get();

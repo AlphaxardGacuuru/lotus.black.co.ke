@@ -6,6 +6,7 @@ use App\Http\Resources\TreatmentResource;
 use App\Models\Business;
 use App\Models\Treatment;
 use App\Models\TreatmentCategory;
+use App\Models\UserBusiness;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -45,7 +46,7 @@ class TreatmentService extends Service
     {
         $treatments = Treatment::query()
             ->accessibleBy($request->user())
-            ->with(["business:id,name", "treatmentCategory:id,name"])
+            ->with(["business:id,name", "treatmentCategory:id,name", "specialists:id"])
             ->when(
                 $request->filled("businessId") && $request->input("businessId") !== "All",
                 fn (Builder $query) => $query->where("business_id", $request->input("businessId"))
@@ -84,8 +85,9 @@ class TreatmentService extends Service
         $this->attachImage($treatment, $request);
 
         $saved = $treatment->save();
+        $this->syncSpecialists($treatment, $request);
 
-        return [$saved, $treatment->name . " Added to the Services", $treatment->load("treatmentCategory:id,name")];
+        return [$saved, $treatment->name . " Added to the Services", $treatment->load(["treatmentCategory:id,name", "specialists:id"])];
     }
 
     /**
@@ -104,8 +106,9 @@ class TreatmentService extends Service
         $this->attachImage($treatment, $request);
 
         $saved = $treatment->save();
+        $this->syncSpecialists($treatment, $request);
 
-        return [$saved, $treatment->name . " Updated Successfully", $treatment->load("treatmentCategory:id,name")];
+        return [$saved, $treatment->name . " Updated Successfully", $treatment->load(["treatmentCategory:id,name", "specialists:id"])];
     }
 
     /**
@@ -129,10 +132,15 @@ class TreatmentService extends Service
                 $copy->is_available = false;
                 $copy->image = $this->copyImage($treatment);
                 $copy->save();
+                $copy
+                    ->specialists()
+                    ->attach($treatment
+                        ->specialists()
+                        ->pluck("user_businesses.id"));
             });
         });
 
-        return [true, $copy->name . " Added to the Services", $copy->load("treatmentCategory:id,name")];
+        return [true, $copy->name . " Added to the Services", $copy->load(["treatmentCategory:id,name", "specialists:id"])];
     }
 
     /**
@@ -168,6 +176,25 @@ class TreatmentService extends Service
         }
 
         return [$deleted, $treatment->name . " Removed from the Services", $treatment];
+    }
+
+    /**
+     * The specialists who do the treatment, when sent: only its business's.
+     * None means any of them do it.
+     */
+    protected function syncSpecialists(Treatment $treatment, Request $request): void
+    {
+        if (! $request->has("specialistIds")) {
+            return;
+        }
+
+        $treatment
+            ->specialists()
+            ->sync(UserBusiness::query()
+                ->where("business_id", $treatment->business_id)
+                ->where("is_specialist", true)
+                ->whereIn("id", $request->input("specialistIds", []))
+                ->pluck("id"));
     }
 
     /**

@@ -83,10 +83,29 @@ return new class extends Migration
             $table->decimal('price', 12, 2);
             $table->unsignedSmallInteger('duration_minutes');
             $table->unsignedTinyInteger('specialists_required')->default(1);
+            // A booking's treatments run one after another, each in its own slot.
+            $table->dateTime('starts_at')->nullable();
+            $table->dateTime('ends_at')->nullable();
             $table->timestamps();
         });
 
-        // The specialists booked for the whole booking.
+        // The specialists doing each treatment on a booking.
+        Schema::create('booking_treatment_specialists', function(Blueprint $table) {
+            $table->foreignUuid('booking_treatment_id')
+                ->constrained()
+                ->onUpdate('cascade')
+                ->onDelete('cascade');
+            $table->foreignUuid('user_id')
+                ->constrained()
+                ->onUpdate('cascade')
+                ->onDelete('cascade');
+            $table->timestamps();
+
+            $table->primary(['booking_treatment_id', 'user_id']);
+        });
+
+        // Everyone booked on any of a booking's treatments, for filtering
+        // and the calendar's columns.
         Schema::create('booking_specialists', function(Blueprint $table) {
             $table->foreignUuid('booking_id')
                 ->constrained()
@@ -110,6 +129,7 @@ return new class extends Migration
     public function down()
     {
         Schema::dropIfExists('booking_specialists');
+        Schema::dropIfExists('booking_treatment_specialists');
         Schema::dropIfExists('booking_treatments');
         Schema::dropIfExists('bookings');
     }

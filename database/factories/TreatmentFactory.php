@@ -41,8 +41,6 @@ class TreatmentFactory extends Factory
     }
 
     /**
-     * Switched off, so customers can't book it for now.
-     *
      * @return static
      */
     public function minutes(int $minutes)
@@ -53,15 +51,8 @@ class TreatmentFactory extends Factory
     }
 
     /**
-     * Two specialists at once, like a four-hand massage.
+     * Switched off, so customers can't book it for now.
      */
-    public function forTwo()
-    {
-        return $this->state(fn (array $attributes) => [
-            "specialists_required" => 2,
-        ]);
-    }
-
     public function unavailable()
     {
         return $this->state(fn (array $attributes) => [

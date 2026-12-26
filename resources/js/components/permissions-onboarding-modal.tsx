@@ -1,5 +1,5 @@
 import { Bell } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { Button } from "@/components/ui/button"
 import {
@@ -16,11 +16,11 @@ import {
 	markPermissionsStepResolved,
 	usePwaInstallStepResolved,
 } from "@/hooks/use-onboarding-sequence"
-import { useIsMobile } from "@/hooks/use-mobile"
 import { usePwaInstall } from "@/hooks/use-pwa-install"
 import { usePushNotifications } from "@/hooks/use-push-notifications"
 import OnboardingController from "@/actions/App/Http/Controllers/OnboardingController"
 import Axios from "@/lib/axios"
+import { isMobileDevice } from "@/lib/device"
 import toast from "@/lib/toast"
 
 let hasPromptedForNotificationsThisVisit = false
@@ -30,7 +30,8 @@ export default function PermissionsOnboardingModal() {
 	const queryClient = useQueryClient()
 	const { isSupported, permission, subscribe } = usePushNotifications()
 	const pwaInstallStepResolved = usePwaInstallStepResolved()
-	const isMobile = useIsMobile()
+	// Phones and tablets, in any orientation, not just narrow screens.
+	const isMobile = useMemo(() => isMobileDevice(), [])
 	const { isInstalled } = usePwaInstall()
 
 	const [open, setOpen] = useState(false)
@@ -157,7 +158,7 @@ export default function PermissionsOnboardingModal() {
 					<DialogFooter className="sm:justify-center">
 						<Button
 							type="button"
-							variant="outline"
+							variant="muted"
 							disabled={processing}
 							onClick={handleSkip}>
 							Not now

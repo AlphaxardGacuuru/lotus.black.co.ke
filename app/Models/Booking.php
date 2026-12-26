@@ -198,14 +198,19 @@ class Booking extends Model
         return $this->belongsTo(Business::class);
     }
 
+    /**
+     * Its treatments, in the order they run.
+     */
     public function bookingTreatments()
     {
-        return $this->hasMany(BookingTreatment::class);
+        return $this->hasMany(BookingTreatment::class)
+            ->orderBy("starts_at");
     }
 
     /**
-     * The specialists booked for it, as users so past bookings keep them
-     * after they leave the business.
+     * Everyone booked on any of its treatments, as users so past bookings
+     * keep them after they leave the business. Who does which treatment is
+     * on each booking treatment.
      */
     public function specialists()
     {
@@ -356,26 +361,6 @@ class Booking extends Model
     public function durationMinutes(): int
     {
         return (int) $this->starts_at->diffInMinutes($this->ends_at);
-    }
-
-    /**
-     * When the specialists are held from and until: the treatment, plus the
-     * business's travel time either side of a home visit.
-     *
-     * @return array{0: CarbonInterface, 1: CarbonInterface}
-     */
-    public function blockedWindow(): array
-    {
-        $travel = $this->isHomeVisit() ? $this->business->home_visit_travel_minutes : 0;
-
-        return [
-            $this->starts_at
-                ->copy()
-                ->subMinutes($travel),
-            $this->ends_at
-                ->copy()
-                ->addMinutes($travel),
-        ];
     }
 
     /**

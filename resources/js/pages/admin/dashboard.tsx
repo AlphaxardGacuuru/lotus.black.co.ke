@@ -36,7 +36,7 @@ export default function DashboardPage() {
 					</div>
 					<Link
 						href="/admin/businesses/create"
-						variant="solid"
+						variant="outline"
 						icon={<Plus className="size-4" />}
 						text="Add your business"
 					/>

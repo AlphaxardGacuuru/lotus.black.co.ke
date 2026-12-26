@@ -4,8 +4,8 @@ namespace Tests\Feature\Businesses;
 
 use App\Events\BookingCreatedEvent;
 use App\Models\Booking;
-use App\Models\Setting;
 use App\Models\Business;
+use App\Models\Setting;
 use App\Models\Treatment;
 use App\Models\User;
 use App\Models\UserBusiness;
@@ -175,7 +175,6 @@ class PublicBookingTest extends TestCase
             ]))
             ->assertOk()
             ->assertJsonPath('data.durationMinutes', 90)
-            ->assertJsonPath('data.specialistsRequired', 1)
             ->json('data.slots.*.time');
 
         // Open 08:00 to 20:00 by default: the last 90 minutes start at 18:30.
@@ -269,47 +268,90 @@ class PublicBookingTest extends TestCase
         $this->assertDatabaseHas('booking_specialists', ['user_id' => $this->wanjiru->user_id]);
     }
 
-    public function test_a_customer_can_pick_their_specialist(): void
+    public function test_a_customer_picks_a_specialist_for_a_treatment(): void
     {
         $akinyi = $this->specialistOn($this->business, 'Akinyi Wambui');
 
-        $this->book(['specialistId' => $akinyi->id])
+        $this->book(['treatmentIds' => [$this->massage->id], 'specialistIds' => [$this->massage->id => [$akinyi->id]]])
             ->assertCreated()
             ->assertJsonPath('data.specialists.0.name', 'Akinyi');
 
         // She's taken then, even though Wanjiru is free.
-        $this->book(['specialistId' => $akinyi->id])
+        $this->book(['treatmentIds' => [$this->massage->id], 'specialistIds' => [$this->massage->id => [$akinyi->id]]])
             ->assertUnprocessable()
-            ->assertJsonValidationErrors(['startsAt' => 'Akinyi Wambui is no longer free then. Pick another time.']);
+            ->assertJsonValidationErrors(['startsAt' => 'The specialists you picked are no longer free then. Pick another time.']);
     }
 
-    public function test_a_picked_specialist_is_ignored_when_the_business_assigns_them(): void
+    public function test_each_treatment_runs_in_turn_with_its_own_specialist(): void
     {
         $akinyi = $this->specialistOn($this->business, 'Akinyi Wambui');
-        $this->business
-            ->forceFill(['specialist_selection' => Business::SPECIALIST_ASSIGNED])
-            ->save();
 
-        $this->book(['specialistId' => $akinyi->id])
+        $id = $this->book(['specialistIds' => [
+            $this->massage->id => [$this->wanjiru->id],
+            $this->facial->id => [$akinyi->id],
+        ]])
+            ->assertCreated()
+            ->assertJsonPath('data.treatments.0.name', 'Deep tissue massage')
+            ->assertJsonPath('data.treatments.0.startsAt', '2027-01-05T10:00:00+03:00')
+            ->assertJsonPath('data.treatments.0.specialists.0.name', 'Wanjiru')
+            ->assertJsonPath('data.treatments.1.name', 'Signature facial')
+            ->assertJsonPath('data.treatments.1.startsAt', '2027-01-05T11:00:00+03:00')
+            ->assertJsonPath('data.treatments.1.specialists.0.name', 'Akinyi')
+            ->assertJsonCount(2, 'data.specialists')
+            ->json('data.id');
+
+        $this->assertSame(2, Booking::find($id)->specialists()->count());
+
+        // Each is held only for their own treatment: Akinyi is free during
+        // the massage, Wanjiru during the facial.
+        $this->book(['treatmentIds' => [$this->facial->id], 'specialistIds' => [$this->facial->id => [$akinyi->id]]])
             ->assertCreated();
 
-        // Assigned by load and then by name: Akinyi comes before Wanjiru.
-        $this->book(['specialistId' => $akinyi->id])
-            ->assertCreated()
-            ->assertJsonPath('data.specialists.0.name', 'Wanjiru');
+        $this->book([
+            'startsAt' => $this->tomorrowAtTen->setTime(11, 0)->toIso8601String(),
+            'treatmentIds' => [$this->facial->id],
+            'specialistIds' => [$this->facial->id => [$this->wanjiru->id]],
+        ])
+            ->assertCreated();
+    }
+
+    public function test_free_times_follow_the_specialists_picked_for_each_treatment(): void
+    {
+        $akinyi = $this->specialistOn($this->business, 'Akinyi Wambui');
+        $akinyi
+            ->forceFill(['working_hours' => collect(Business::DAYS)->mapWithKeys(fn ($day) => [$day => ['open' => '12:00', 'close' => '16:00']])->all()])
+            ->save();
+
+        $slots = $this
+            ->getJson('/api/public/businesses/serenity-spa/availability?' . http_build_query([
+                'date' => '2027-01-05',
+                'treatmentIds' => [$this->massage->id, $this->facial->id],
+                'specialistIds' => [$this->facial->id => [$akinyi->id]],
+            ]))
+            ->assertOk()
+            ->json('data.slots.*.time');
+
+        // The facial (with Akinyi) comes after the 60 minute massage, so the
+        // booking starts from 11:00 and the facial ends by her 16:00.
+        $this->assertSame('11:00', $slots[0]);
+        $this->assertSame('14:30', end($slots));
     }
 
     public function test_a_treatment_for_two_books_two_specialists(): void
     {
-        $this->specialistOn($this->business, 'Akinyi Wambui');
+        $akinyi = $this->specialistOn($this->business, 'Akinyi Wambui');
         $fourHands = $this->treatmentFor($this->business, ['name' => 'Four-hand massage', 'duration_minutes' => 60, 'specialists_required' => 2]);
 
+        $this->getJson('/api/public/businesses/serenity-spa')
+            ->assertJsonFragment(['name' => 'Four-hand massage', 'specialistsRequired' => 2]);
+
+        // Nobody picked: both are booked.
         $id = $this->book(['treatmentIds' => [$fourHands->id]])
             ->assertCreated()
-            ->assertJsonCount(2, 'data.specialists')
+            ->assertJsonCount(2, 'data.treatments.0.specialists')
             ->json('data.id');
 
-        $this->assertDatabaseCount('booking_specialists', 2);
+        $this->assertDatabaseHas('booking_treatments', ['booking_id' => $id, 'specialists_required' => 2]);
         $this->assertSame(2, Booking::find($id)->specialists()->count());
 
         // Nobody's left for anything else then.
@@ -318,36 +360,106 @@ class PublicBookingTest extends TestCase
             ->assertJsonValidationErrors(['startsAt']);
     }
 
+    public function test_a_customer_picks_who_does_a_treatment_for_two(): void
+    {
+        $akinyi = $this->specialistOn($this->business, 'Akinyi Wambui');
+        $otieno = $this->specialistOn($this->business, 'Otieno Ochieng');
+        $fourHands = $this->treatmentFor($this->business, ['name' => 'Four-hand massage', 'duration_minutes' => 60, 'specialists_required' => 2]);
+
+        $picked = $this->book(['treatmentIds' => [$fourHands->id], 'specialistIds' => [$fourHands->id => [$otieno->id, $this->wanjiru->id]]])
+            ->assertCreated()
+            ->json('data.treatments.0.specialists.*.name');
+
+        $this->assertEqualsCanonicalizing(['Otieno', 'Wanjiru'], $picked);
+
+        // Picking one of the two: the other is whoever's free, by name (Akinyi).
+        $picked = $this->book([
+            'startsAt' => $this->tomorrowAtTen->setTime(12, 0)->toIso8601String(),
+            'treatmentIds' => [$fourHands->id],
+            'specialistIds' => [$fourHands->id => [$this->wanjiru->id]],
+        ])
+            ->assertCreated()
+            ->json('data.treatments.0.specialists.*.name');
+
+        $this->assertEqualsCanonicalizing(['Akinyi', 'Wanjiru'], $picked);
+    }
+
     public function test_a_treatment_for_two_needs_two_free_specialists(): void
     {
         $fourHands = $this->treatmentFor($this->business, ['name' => 'Four-hand massage', 'specialists_required' => 2]);
 
+        // Only Wanjiru works here.
         $this->getJson('/api/public/businesses/serenity-spa/availability?' . http_build_query([
             'date' => '2027-01-05',
             'treatmentIds' => [$fourHands->id],
         ]))
             ->assertOk()
-            ->assertJsonPath('data.specialistsRequired', 2)
             ->assertJsonCount(0, 'data.slots');
     }
 
-    public function test_specialists_only_get_the_treatments_they_do(): void
+    public function test_a_customer_picks_no_more_specialists_than_the_treatment_takes_and_only_ones_who_do_it(): void
     {
         $akinyi = $this->specialistOn($this->business, 'Akinyi Wambui');
-        $this->wanjiru
-            ->treatments()
-            ->attach($this->facial);
+        $this->facial
+            ->specialists()
+            ->attach($akinyi);
 
-        // Only Akinyi (who lists nothing, so does everything) does massages.
-        $this->book(['treatmentIds' => [$this->massage->id]])
+        $this->book(['treatmentIds' => [$this->massage->id], 'specialistIds' => [$this->massage->id => [$this->wanjiru->id, $akinyi->id]]])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(["specialistIds.{$this->massage->id}" => 'Deep tissue massage takes 1 specialist. Pick no more than that.']);
+
+        $this->book(['treatmentIds' => [$this->facial->id], 'specialistIds' => [$this->facial->id => [$this->wanjiru->id]]])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(["specialistIds.{$this->facial->id}" => 'Pick from the specialists who do Signature facial.']);
+
+        $this->book(['treatmentIds' => [$this->facial->id], 'specialistIds' => [$this->facial->id => [fake()->uuid()]]])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(["specialistIds.{$this->facial->id}"]);
+    }
+
+    public function test_picked_specialists_are_ignored_when_the_business_assigns_them(): void
+    {
+        $akinyi = $this->specialistOn($this->business, 'Akinyi Wambui');
+        $this->business
+            ->forceFill(['specialist_selection' => Business::SPECIALIST_ASSIGNED])
+            ->save();
+
+        $this->book(['treatmentIds' => [$this->massage->id], 'specialistIds' => [$this->massage->id => [$akinyi->id, $this->wanjiru->id]]])
+            ->assertCreated()
+            ->assertJsonCount(1, 'data.treatments.0.specialists');
+
+        // Assigned by load and then by name: Akinyi comes before Wanjiru.
+        $this->book(['treatmentIds' => [$this->massage->id], 'specialistIds' => [$this->massage->id => [$akinyi->id]]])
+            ->assertCreated()
+            ->assertJsonPath('data.specialists.0.name', 'Wanjiru');
+    }
+
+    public function test_a_treatment_with_specialists_linked_is_only_done_by_them(): void
+    {
+        $akinyi = $this->specialistOn($this->business, 'Akinyi Wambui');
+        $this->facial
+            ->specialists()
+            ->attach($akinyi);
+
+        $treatments = collect($this
+            ->getJson('/api/public/businesses/serenity-spa')
+            ->json('data.treatments'))
+            ->keyBy('name');
+
+        $this->assertSame([$akinyi->id], $treatments['Signature facial']['specialistIds']);
+        $this->assertSame([], $treatments['Deep tissue massage']['specialistIds']);
+
+        // Only Akinyi does facials; nobody is linked to massages, so anyone does them.
+        $this->book(['treatmentIds' => [$this->facial->id]])
             ->assertCreated()
             ->assertJsonPath('data.specialists.0.name', 'Akinyi');
 
-        $this->book(['treatmentIds' => [$this->massage->id]])
+        $this->book(['treatmentIds' => [$this->facial->id]])
             ->assertUnprocessable();
 
-        $this->assertDatabaseMissing('booking_specialists', ['user_id' => $this->wanjiru->user_id]);
-        $this->assertDatabaseHas('booking_specialists', ['user_id' => $akinyi->user_id]);
+        $this->book(['treatmentIds' => [$this->massage->id]])
+            ->assertCreated()
+            ->assertJsonPath('data.specialists.0.name', 'Wanjiru');
     }
 
     public function test_bookings_fit_in_the_specialists_hours_and_skip_time_off(): void

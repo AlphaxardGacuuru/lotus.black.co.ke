@@ -21,8 +21,10 @@ export type PublicTreatment = {
 	imageCredit: { name: string; url: string } | null
 	price: number
 	durationMinutes: number
-	/** 2 for a treatment two specialists give at once. */
+	/** How many specialists it takes at once; customers pick up to that many. */
 	specialistsRequired: number
+	/** The specialists who do it; empty when any of them do. */
+	specialistIds: string[]
 }
 
 /** A specialist customers can pick, when the business lets them. */
@@ -30,9 +32,10 @@ export type PublicSpecialist = {
 	id: string
 	name: string
 	avatar: string | null
-	/** The treatments they do; empty for every treatment. */
-	treatmentIds: string[]
 }
+
+/** Who the customer picked for each treatment (treatment id => specialist ids, up to as many as it takes). */
+export type SpecialistPicks = Record<string, string[]>
 
 export type ServiceFeeRule = { type: "flat" | "percentage"; value: number }
 
@@ -96,7 +99,6 @@ export type PublicBusiness = {
 export type Availability = {
 	date: string
 	durationMinutes: number
-	specialistsRequired: number
 	slots: { startsAt: string; time: string }[]
 }
 
@@ -148,8 +150,9 @@ export type BookPayload = {
 	notes: string
 	paymentMethod: string
 	startsAt: string
-	specialistId: string | null
 	treatmentIds: string[]
+	/** Left out (or empty for a treatment) for whoever's free. */
+	specialistIds: SpecialistPicks
 	terms: boolean
 }
 
@@ -180,8 +183,8 @@ export function usePublicBusiness(id: string) {
 export type AvailabilityParams = {
 	date: string
 	visitType: VisitType
-	specialistId: string | null
 	treatmentIds: string[]
+	specialistIds: SpecialistPicks
 }
 
 /** The free start times on a day for the chosen treatments. */
@@ -195,10 +198,7 @@ export function useAvailability(
 			Axios.get<{ data: Availability }>(
 				`api/public/businesses/${businessId}/availability`,
 				{
-					params: {
-						...params,
-						specialistId: params?.specialistId || undefined,
-					},
+					params,
 				}
 			).then((res) => res.data.data),
 		enabled: Boolean(params && params.treatmentIds.length > 0),

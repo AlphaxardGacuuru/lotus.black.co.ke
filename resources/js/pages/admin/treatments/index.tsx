@@ -35,7 +35,7 @@ export default function TreatmentsIndexPage() {
 					</p>
 					<Link
 						href="/admin/businesses/create"
-						variant="solid"
+						variant="outline"
 						size="sm"
 						text="Add business"
 					/>

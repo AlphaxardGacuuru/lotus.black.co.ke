@@ -28,7 +28,12 @@ class TreatmentResource extends JsonResource
             "imageCredit" => $this->image_credit,
             "price" => (float) $this->price,
             "durationMinutes" => (int) $this->duration_minutes,
+            // How many specialists it takes at once; the customer picks who.
             "specialistsRequired" => (int) $this->specialists_required,
+            // The specialists (user business ids) who do it; empty when any of them do.
+            "specialistIds" => $this->whenLoaded("specialists", fn () => $this
+                ->specialists
+                ->modelKeys()),
             "position" => (int) $this->position,
             "isAvailable" => (bool) $this->is_available,
             "createdAt" => $this->created_at,

@@ -9,7 +9,6 @@ use App\Models\Booking;
 use App\Models\Business;
 use App\Models\Treatment;
 use App\Models\User;
-use App\Models\UserBusiness;
 use App\Services\AvailabilityService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -41,7 +40,7 @@ class BookingService extends Service
 
         $bookings = Booking::query()
             ->accessibleBy($request->user())
-            ->with(["bookingTreatments", "specialists:id,name,avatar", "business:id,name", ...Booking::STEP_USERS])
+            ->with(["bookingTreatments.specialists:id,name,avatar", "specialists:id,name,avatar", "business:id,name", ...Booking::STEP_USERS])
             ->when(
                 $request->filled("businessId") && $request->input("businessId") !== "All",
                 fn (Builder $query) => $query->where("business_id", $request->input("businessId"))
@@ -137,27 +136,31 @@ class BookingService extends Service
     /**
      * Book a customer in: copy each treatment's name, price and duration,
      * add the home visit fee (home visits only) and the platform's service
-     * fee, assign specialists, and number it after the business's last booking.
-     * The request has checked the business takes bookings and every treatment is
-     * on its menu and available.
+     * fee, and number it after the business's last booking. The treatments
+     * run one after another in the order chosen, each with as many
+     * specialists as it takes: the ones picked for it (treatment id => user
+     * business ids), then whoever's free.
+     * The request has checked the business takes bookings, every treatment is
+     * on its menu and available, and each pick does their treatment.
      *
      * The business is locked while the time is checked, so two customers can't
      * book the same specialist at once: the second is told the time's gone.
      *
-     * @param  array{customerPhone?: ?string, visitType: string, address?: string, notes?: ?string, paymentMethod: string, startsAt: string, specialistId?: ?string, treatmentIds: array<int, string>}  $data
+     * @param  array{customerPhone?: ?string, visitType: string, address?: string, notes?: ?string, paymentMethod: string, startsAt: string, treatmentIds: array<int, string>}  $data
+     * @param  array<string, array<int, string>>  $picks
      *
      * @throws ValidationException when the time is no longer free.
      */
-    public function place(Business $business, array $data, User $customer): Booking
+    public function place(Business $business, array $data, User $customer, array $picks = []): Booking
     {
-        $booking = DB::transaction(function() use ($business, $data, $customer): Booking {
+        $booking = DB::transaction(function() use ($business, $data, $customer, $picks): Booking {
             Business::query()
                 ->whereKey($business->id)
                 ->lockForUpdate()
                 ->first();
 
             $treatments = Treatment::query()
-                ->with("treatmentCategory:id,parent_id,name")
+                ->with(["treatmentCategory:id,parent_id,name", "specialists:id"])
                 ->where("business_id", $business->id)
                 ->whereIn("id", $data["treatmentIds"])
                 ->get()
@@ -167,16 +170,10 @@ class BookingService extends Service
             $startsAt = CarbonImmutable::parse($data["startsAt"])
                 ->setTimezone(config("app.timezone"));
 
-            $preferred = $business->customerPicksSpecialist() && ($data["specialistId"] ?? null)
-                ? UserBusiness::query()
-                    ->where("business_id", $business->id)
-                    ->findOrFail($data["specialistId"])
-                : null;
+            $plan = $this->availability->assign($business, $treatments, $startsAt, $data["visitType"], $picks);
 
-            $specialists = $this->availability->assign($business, $treatments, $startsAt, $data["visitType"], $preferred);
-
-            if (! $specialists) {
-                throw ValidationException::withMessages(["startsAt" => $preferred ? $preferred->user->name . " is no longer free then. Pick another time." : "That time is no longer free. Pick another time."]);
+            if (! $plan) {
+                throw ValidationException::withMessages(["startsAt" => $picks ? "The specialists you picked are no longer free then. Pick another time." : "That time is no longer free. Pick another time."]);
             }
 
             $lastNumber = Booking::query()
@@ -206,19 +203,26 @@ class BookingService extends Service
             $booking->terms_accepted_at = now();
             $booking->save();
 
-            $booking
+            $plan->each(fn (array $planned) => $booking
                 ->bookingTreatments()
-                ->createMany($treatments->map(fn (Treatment $treatment): array => [
-                    "treatment_id" => $treatment->id,
-                    "name" => $treatment->bookingName(),
-                    "price" => (float) $treatment->price,
-                    "duration_minutes" => $treatment->duration_minutes,
-                    "specialists_required" => $treatment->specialists_required,
-                ]));
+                ->create([
+                    "treatment_id" => $planned["treatment"]->id,
+                    "name" => $planned["treatment"]->bookingName(),
+                    "price" => (float) $planned["treatment"]->price,
+                    "duration_minutes" => $planned["treatment"]->duration_minutes,
+                    "specialists_required" => $planned["treatment"]->specialists_required,
+                    "starts_at" => $planned["startsAt"],
+                    "ends_at" => $planned["endsAt"],
+                ])
+                ->specialists()
+                ->attach($planned["specialists"]->pluck("user_id")));
 
             $booking
                 ->specialists()
-                ->attach($specialists->pluck("user_id"));
+                ->attach($plan
+                    ->flatMap(fn (array $planned) => $planned["specialists"]->pluck("user_id"))
+                    ->unique()
+                    ->values());
 
             // Asked for when booking because the profile had none: keep them
             // there so they aren't asked again.
@@ -235,7 +239,7 @@ class BookingService extends Service
 
         BookingCreatedEvent::dispatch($booking);
 
-        return $booking->load(["bookingTreatments", "specialists:id,name,avatar", "business"]);
+        return $booking->load(["bookingTreatments.specialists:id,name,avatar", "specialists:id,name,avatar", "business"]);
     }
 
     /**

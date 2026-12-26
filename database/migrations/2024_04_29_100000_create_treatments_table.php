@@ -32,7 +32,8 @@ return new class extends Migration
             $table->json('image_credit')->nullable();
             $table->decimal('price', 12, 2);
             $table->unsignedSmallInteger('duration_minutes')->default(60);
-            // Some treatments (a four-hand massage) need two specialists at once.
+            // How many specialists it takes at once, such as two for a four-hand
+            // massage. The customer picks who.
             $table->unsignedTinyInteger('specialists_required')->default(1);
             $table->unsignedInteger('position')->default(0);
             $table->boolean('is_available')->default(true);

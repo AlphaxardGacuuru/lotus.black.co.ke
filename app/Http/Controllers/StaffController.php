@@ -6,6 +6,7 @@ use App\Http\Requests\Businesses\StoreBusinessRequest;
 use App\Http\Resources\StaffResource;
 use App\Http\Services\StaffService;
 use App\Models\Business;
+use App\Models\UserBusiness;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
@@ -89,10 +90,17 @@ class StaffController extends Controller
      */
     public function update(Request $request, int|string $id): Response
     {
+        // Their own email and phone aren't taken by someone else.
+        $userId = UserBusiness::query()
+            ->whereKey($id)
+            ->value("user_id");
+
         $this->validate($request, [
             "name" => "nullable|string",
-            "email" => "nullable|email|unique:users",
-            "phone" => "nullable|digits:10|unique:users,phone," . $id,
+            "email" => ["nullable", "email", Rule::unique("users")
+                ->ignore($userId)],
+            "phone" => ["nullable", "digits:10", Rule::unique("users", "phone")
+                ->ignore($userId)],
             "gender" => "nullable|string",
             "businessId" => "nullable|string",
             ...$this->roleRules(),

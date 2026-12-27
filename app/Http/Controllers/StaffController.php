@@ -6,6 +6,7 @@ use App\Http\Requests\Businesses\StoreBusinessRequest;
 use App\Http\Resources\StaffResource;
 use App\Http\Services\StaffService;
 use App\Models\Business;
+use App\Models\User;
 use App\Models\UserBusiness;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -53,13 +54,19 @@ class StaffController extends Controller
      */
     public function store(Request $request): Response
     {
-        // An existing user (`userId`, found with users()) needs no details.
+        // Someone with an account: picked (`userId`, found with users()) or
+        // matched by email. They only give the details their account lacks.
+        $existingUserId = $request->input("userId") ?? User::query()
+            ->where("email", $request->input("email"))
+            ->value("id");
+
         $this->validate($request, [
             "userId" => "nullable|uuid|exists:users,id",
             "name" => "exclude_with:userId|required|string",
             "email" => "exclude_with:userId|required|email",
-            "phone" => "exclude_with:userId|required|digits:10|unique:users,phone",
-            "gender" => "exclude_with:userId|required|string",
+            "phone" => [$existingUserId ? "nullable" : "required", "digits:10", Rule::unique("users", "phone")
+                ->ignore($existingUserId)],
+            "gender" => [$existingUserId ? "nullable" : "required", "string"],
             "businessId" => "required|string",
             ...$this->roleRules(),
             ...$this->specialistRules(),

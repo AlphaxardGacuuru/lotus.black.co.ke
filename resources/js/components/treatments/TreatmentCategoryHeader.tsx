@@ -89,6 +89,12 @@ export default function TreatmentCategoryHeader({
 		}
 	}
 
+	// Starts from the saved name, which may have changed since this mounted.
+	const startRenaming = () => {
+		setName(treatmentCategory.name)
+		setRenaming(true)
+	}
+
 	const setAvailable = (isAvailable: boolean) =>
 		updateTreatmentCategory.mutate(
 			{ id: treatmentCategory.id, isAvailable },
@@ -154,7 +160,7 @@ export default function TreatmentCategoryHeader({
 					<button
 						type="button"
 						title="Rename"
-						onClick={() => setRenaming(true)}
+						onClick={startRenaming}
 						className="flex max-w-full items-baseline gap-2 text-left">
 						<span
 							className={cn(
@@ -217,7 +223,7 @@ export default function TreatmentCategoryHeader({
 					align="end"
 					// Keep the focus on the rename field instead of this button.
 					onCloseAutoFocus={(event) => event.preventDefault()}>
-					<DropdownMenuItem onSelect={() => setRenaming(true)}>
+					<DropdownMenuItem onSelect={startRenaming}>
 						<Pencil className="size-4" />
 						Rename
 					</DropdownMenuItem>

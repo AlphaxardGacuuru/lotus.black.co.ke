@@ -18,6 +18,7 @@ use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Testing\TestResponse;
+use NotificationChannels\WebPush\WebPushChannel;
 use Tests\TestCase;
 
 /**
@@ -602,12 +603,18 @@ class PublicBookingTest extends TestCase
     {
         Notification::fake();
 
+        // Push for new ones can't be turned off.
+        $this->business->user->updateNotificationPreferences(['new-booking' => ['push' => false]]);
         $staff = $this->staffOn($this->business);
 
         $this->book()
             ->assertCreated();
 
-        Notification::assertSentTo([$this->business->user, $staff], NewBookingNotification::class);
+        Notification::assertSentTo(
+            [$this->business->user, $staff],
+            NewBookingNotification::class,
+            fn ($notification, array $channels) => in_array(WebPushChannel::class, $channels, true)
+        );
         Notification::assertSentTo(
             new AnonymousNotifiable,
             BookingPlacedNotification::class,

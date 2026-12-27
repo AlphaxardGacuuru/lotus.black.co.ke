@@ -32,6 +32,10 @@ import {
 	MobileInstallGate,
 	useIsInstallGated,
 } from "@/components/mobile-install-gate"
+import {
+	AdminNotificationsGate,
+	useIsNotificationsGated,
+} from "@/components/admin-notifications-gate"
 import toast from "@/lib/toast"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -87,8 +91,9 @@ const discoveredRoutes: RegisteredPageRoute[] = discoverPageRoutes(
 function OnboardingModals() {
 	const { auth } = useApp()
 	const isInstallGated = useIsInstallGated()
+	const isNotificationsGated = useIsNotificationsGated()
 
-	if (!auth || isInstallGated) {
+	if (!auth || isInstallGated || isNotificationsGated) {
 		return null
 	}
 
@@ -109,7 +114,9 @@ function RootLayout() {
 			<AppProvider>
 				<TooltipProvider delayDuration={0}>
 					<MobileInstallGate>
-						<Outlet />
+						<AdminNotificationsGate>
+							<Outlet />
+						</AdminNotificationsGate>
 					</MobileInstallGate>
 				</TooltipProvider>
 				<Toaster />

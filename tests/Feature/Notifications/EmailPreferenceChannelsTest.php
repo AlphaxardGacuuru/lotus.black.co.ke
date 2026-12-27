@@ -67,9 +67,9 @@ class EmailPreferenceChannelsTest extends TestCase
     public function test_each_channel_turns_off_on_its_own(): void
     {
         $user = User::factory()
-            ->create(['notification_preferences' => ['new-booking' => ['push' => false]]]);
+            ->create(['notification_preferences' => ['new-booking' => ['in_app' => false]]]);
 
-        $this->assertSame(['database'], $this->newBooking()->via($user));
+        $this->assertSame([WebPushChannel::class], $this->newBooking()->via($user));
     }
 
     public function test_real_send_stores_the_in_app_notification_and_emails_only_when_asked(): void

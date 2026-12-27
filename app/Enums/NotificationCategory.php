@@ -77,4 +77,15 @@ enum NotificationCategory: string
     {
         return ['in_app' => true, 'push' => true, 'email' => $this === self::BOOKING_REMINDERS];
     }
+
+    /**
+     * Channels that can't be turned off: push for new bookings, so a business
+     * never misses one.
+     *
+     * @return array<int, string>
+     */
+    public function lockedChannels(): array
+    {
+        return $this === self::NEW_BOOKING ? ['push'] : [];
+    }
 }

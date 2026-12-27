@@ -85,7 +85,7 @@ const EMPTY_CUSTOMER: Customer = {
 	address: "",
 }
 
-/** "Any available" in a treatment's specialist picker. */
+/** "Any" in a treatment's specialist picker. */
 const ANY_SPECIALIST = "any"
 
 /** The chosen option of a toggle takes the primary colour. */
@@ -391,7 +391,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	const hasPicks = Object.keys(picks).length > 0
 
 	/**
-	 * A treatment's chips changed: "Any available" clears its picks, and a
+	 * A treatment's chips changed: "Any" clears its picks, and a
 	 * pick past how many it takes replaces the earliest.
 	 */
 	const pick = (treatment: PublicTreatment, values: string[]) => {
@@ -898,7 +898,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 														<span className="flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground">
 															<Users className="size-6" />
 														</span>
-														Any available
+														Any
 													</ToggleGroupItem>
 													{specialistsFor(treatment, business.specialists).map(
 														(specialist) => (
@@ -988,7 +988,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 											No free times on this day
 											{hasPicks && " with the specialists you picked"}. Try
 											another day
-											{hasPicks && " or Any available"}.
+											{hasPicks && " or pick Any"}.
 										</p>
 									) : (
 										<>

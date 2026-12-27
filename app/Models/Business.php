@@ -48,7 +48,7 @@ class Business extends Model
     public const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 
     /**
-     * Customers pick their specialist, or "Any available".
+     * Customers pick their specialist, or "Any".
      */
     public const CUSTOMER_PICKS_SPECIALIST = "customer";
 

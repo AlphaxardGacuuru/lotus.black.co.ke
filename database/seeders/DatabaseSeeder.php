@@ -12,11 +12,13 @@ class DatabaseSeeder extends Seeder
             $this->call([
                 RoleSeeder::class,
                 AdminUserSeeder::class,
+                BlackSpaSeeder::class,
             ]);
         } else {
             $this->call([
                 RoleSeeder::class,
                 AdminUserSeeder::class,
+                BlackSpaSeeder::class,
                 UserSeeder::class,
                 BusinessSeeder::class,
             ]);

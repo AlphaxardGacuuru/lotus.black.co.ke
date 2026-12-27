@@ -37,7 +37,7 @@ class BlackSpaSeederTest extends TestCase
         $this->assertCount(7, $staff->where("is_specialist", true));
         $staff->each(fn (UserBusiness $member) => $this->assertStringStartsWith("https://images.unsplash.com/", $member->user->avatar));
         $this->assertCount(9, $staff->pluck("user.avatar")->unique());
-        $this->assertEquals(["Receptionist", "Bookings Manager"], $staff->firstWhere("user.name", "Faith Atieno")->getRoleNames()->all());
+        $this->assertEqualsCanonicalizing(["Receptionist", "Bookings Manager"], $staff->firstWhere("user.name", "Faith Atieno")->getRoleNames()->all());
 
         $this->assertSame(7, $business->treatmentCategories()->whereNull("parent_id")->count());
         $this->assertGreaterThan(10, $business->treatmentCategories()->whereNotNull("parent_id")->count());

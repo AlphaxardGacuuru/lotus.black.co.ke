@@ -32,9 +32,9 @@ import {
 	useIsInstallGated,
 } from "@/components/mobile-install-gate"
 import {
-	AdminNotificationsGate,
+	NotificationsGate,
 	useIsNotificationsGated,
-} from "@/components/admin-notifications-gate"
+} from "@/components/notifications-gate"
 import toast from "@/lib/toast"
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -114,9 +114,9 @@ function RootLayout() {
 			<AppProvider>
 				<TooltipProvider delayDuration={0}>
 					<MobileInstallGate>
-						<AdminNotificationsGate>
+						<NotificationsGate>
 							<Outlet />
-						</AdminNotificationsGate>
+						</NotificationsGate>
 					</MobileInstallGate>
 				</TooltipProvider>
 				<Toaster />

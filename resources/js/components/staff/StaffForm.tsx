@@ -15,7 +15,7 @@ import Axios from "@/lib/axios"
 import type { OpeningHours } from "@/lib/opening-hours"
 import { durationText } from "@/lib/booking-time"
 import type { FieldErrors } from "@/queries/businesses"
-import { useTreatments } from "@/queries/treatments"
+import { useTreatmentMenu, type Treatment } from "@/queries/treatments"
 import { useQuery } from "@tanstack/react-query"
 
 export type StaffFormValues = {
@@ -43,7 +43,8 @@ type Option = {
 /** What each business role is for, shown under it in the picker. */
 const ROLE_DESCRIPTIONS: Record<string, string> = {
 	Admin: "Runs the business alongside the owner.",
-	"Business Manager": "Looks after the business's details, opening hours and staff.",
+	"Business Manager":
+		"Looks after the business's details, opening hours and staff.",
 	"Services Manager": "Keeps the services, prices and photos up to date.",
 	"Bookings Manager": "Confirms bookings and keeps the calendar up to date.",
 	Receptionist: "Welcomes customers, confirms bookings and takes payment.",
@@ -98,11 +99,44 @@ export default function StaffForm({
 		initialValues?.workingHours ?? null
 	)
 
-	// The business's services, for picking the ones a specialist does.
-	const { data: treatments } = useTreatments({
-		businessId: businessId || undefined,
-		perPage: 100,
-	})
+	// The business's services by category, for picking the ones a specialist does.
+	const { data: menu } = useTreatmentMenu(businessId || undefined)
+
+	// Each category's own services, then each subcategory's, then the
+	// uncategorised ones last. Empty groups are left out.
+	const treatmentGroups = [
+		...(menu?.categories ?? []).flatMap((category) => [
+			{
+				key: category.id,
+				title: category.name,
+				isSubcategory: false,
+				treatments: category.treatments,
+				hasSubcategoryServices: (category.subcategories ?? []).some(
+					(subcategory) => subcategory.treatments.length > 0
+				),
+			},
+			...(category.subcategories ?? []).map((subcategory) => ({
+				key: subcategory.id,
+				title: subcategory.name,
+				isSubcategory: true,
+				treatments: subcategory.treatments,
+				hasSubcategoryServices: false,
+			})),
+		]),
+		{
+			key: "uncategorised",
+			title: "Uncategorised",
+			isSubcategory: false,
+			treatments: menu?.uncategorised ?? [],
+			hasSubcategoryServices: false,
+		},
+	].filter(
+		(group) => group.treatments.length > 0 || group.hasSubcategoryServices
+	)
+
+	const businessTreatments = treatmentGroups.flatMap(
+		(group) => group.treatments
+	)
 
 	const { data: businesses } = useQuery({
 		queryKey: ["staff-form", "businesses"],
@@ -159,7 +193,7 @@ export default function StaffForm({
 			// Only the business's own; a list that covers everything means all of them.
 			treatmentIds: isSpecialist
 				? treatmentIds.filter((id) =>
-						treatments?.data.some((treatment) => treatment.id === id)
+						businessTreatments.some((treatment) => treatment.id === id)
 					)
 				: [],
 			workingHours: isSpecialist ? workingHours : null,
@@ -319,34 +353,43 @@ export default function StaffForm({
 									for it. Anyone can do a service nobody is ticked for.
 								</p>
 							</div>
-							{treatments?.data.length ? (
-								<div className="grid gap-3 sm:grid-cols-2">
-									{treatments.data.map((treatment) => (
-										<label
-											key={treatment.id}
-											className="flex items-start gap-2 text-sm">
-											{/* Treatment Start */}
-											<Checkbox
-												checked={treatmentIds.includes(treatment.id)}
-												onCheckedChange={(checked) =>
-													setTreatmentIds((current) =>
-														checked === true
-															? [...current, treatment.id]
-															: current.filter((id) => id !== treatment.id)
-													)
-												}
-												className="mt-0.5"
-											/>
-											{/* Treatment End */}
-											<span>
-												<span className="block font-medium">
-													{treatment.name}
-												</span>
-												<span className="block text-xs text-muted-foreground">
-													{durationText(treatment.durationMinutes)}
-												</span>
-											</span>
-										</label>
+							{businessTreatments.length ? (
+								<div className="space-y-4">
+									{treatmentGroups.map((group) => (
+										<div
+											key={group.key}
+											className={
+												group.isSubcategory ? "space-y-2 pl-4" : "space-y-2"
+											}>
+											<p
+												className={
+													group.isSubcategory
+														? "text-sm font-medium text-muted-foreground"
+														: "text-sm font-semibold"
+												}>
+												{group.title}
+											</p>
+											{group.treatments.length > 0 && (
+												<div className="grid gap-3 sm:grid-cols-2">
+													{group.treatments.map((treatment) => (
+														<TreatmentCheckbox
+															key={treatment.id}
+															treatment={treatment}
+															checked={treatmentIds.includes(treatment.id)}
+															onCheckedChange={(checked) =>
+																setTreatmentIds((current) =>
+																	checked
+																		? [...current, treatment.id]
+																		: current.filter(
+																				(id) => id !== treatment.id
+																			)
+																)
+															}
+														/>
+													))}
+												</div>
+											)}
+										</div>
 									))}
 								</div>
 							) : (
@@ -394,5 +437,34 @@ export default function StaffForm({
 				</Button>
 			</div>
 		</form>
+	)
+}
+
+/** One service a specialist can be ticked for, with how long it takes. */
+function TreatmentCheckbox({
+	treatment,
+	checked,
+	onCheckedChange,
+}: {
+	treatment: Treatment
+	checked: boolean
+	onCheckedChange: (checked: boolean) => void
+}) {
+	return (
+		<label className="flex items-start gap-2 text-sm">
+			{/* Treatment Start */}
+			<Checkbox
+				checked={checked}
+				onCheckedChange={(next) => onCheckedChange(next === true)}
+				className="mt-0.5"
+			/>
+			{/* Treatment End */}
+			<span>
+				<span className="block font-medium">{treatment.name}</span>
+				<span className="block text-xs text-muted-foreground">
+					{durationText(treatment.durationMinutes)}
+				</span>
+			</span>
+		</label>
 	)
 }

@@ -11,20 +11,16 @@ import { usePwaInstall } from "@/hooks/use-pwa-install"
 import { isCrawler, isMobileDevice, isStandalone } from "@/lib/device"
 import { getManualInstallGuide } from "@/lib/manual-install"
 
-// Pages opened from outside the app that have to work in the browser: the
-// Google sign-in return, links from emails (reset password, verify email),
-// the legal pages the install screen links to, and the links customers are
-// sent or shared: a business's booking page (booking from it signs in with
-// Google and comes straight back) and a booking's tracking page, which
-// every booking email links to.
+// The only pages that stay in the browser: ones that can't work inside the
+// installed app. The Google sign-in return and the links in emails (reset
+// password, verify email) always open in the browser, and the install screen
+// links to the legal pages.
 const OPEN_IN_BROWSER = [
 	/^\/socialite-callback/,
 	/^\/reset-password\//,
 	/^\/email\/verify/,
 	/^\/terms$/,
 	/^\/privacy$/,
-	/^\/customer\/businesses\/[^/]+$/,
-	/^\/customer\/bookings\/[^/]+$/,
 ]
 
 /**
@@ -51,8 +47,8 @@ export function useIsInstallGated(): boolean {
 
 /**
  * On phones and tablets signed-in users only get the app installed: in a
- * browser tab every page except OPEN_IN_BROWSER is replaced by the install
- * screen. Guests browse and sign in as usual, and desktop browsers are left
+ * browser tab every page in every portal, except OPEN_IN_BROWSER, is replaced
+ * by the install screen, which can't be dismissed. Guests browse and sign in as usual, and desktop browsers are left
  * alone.
  */
 export function MobileInstallGate({ children }: { children: ReactNode }) {

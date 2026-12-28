@@ -12,10 +12,7 @@ import {
 } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
 import { useApp } from "@/contexts/AppContext"
-import {
-	markPermissionsStepResolved,
-	usePwaInstallStepResolved,
-} from "@/hooks/use-onboarding-sequence"
+import { markPermissionsStepResolved } from "@/hooks/use-onboarding-sequence"
 import { usePwaInstall } from "@/hooks/use-pwa-install"
 import { usePushNotifications } from "@/hooks/use-push-notifications"
 import OnboardingController from "@/actions/App/Http/Controllers/OnboardingController"
@@ -29,7 +26,6 @@ export default function PermissionsOnboardingModal() {
 	const { auth } = useApp()
 	const queryClient = useQueryClient()
 	const { isSupported, permission, subscribe } = usePushNotifications()
-	const pwaInstallStepResolved = usePwaInstallStepResolved()
 	// Phones and tablets, in any orientation, not just narrow screens.
 	const isMobile = useMemo(() => isMobileDevice(), [])
 	const { isInstalled } = usePwaInstall()
@@ -52,7 +48,7 @@ export default function PermissionsOnboardingModal() {
 	}
 
 	useEffect(() => {
-		if (!auth || !pwaInstallStepResolved) {
+		if (!auth) {
 			return
 		}
 
@@ -90,15 +86,7 @@ export default function PermissionsOnboardingModal() {
 
 		hasPromptedForNotificationsThisVisit = true
 		setOpen(true)
-	}, [
-		auth,
-		onboardedAt,
-		isSupported,
-		permission,
-		pwaInstallStepResolved,
-		isMobile,
-		isInstalled,
-	])
+	}, [auth, onboardedAt, isSupported, permission, isMobile, isInstalled])
 
 	async function handleEnable() {
 		setProcessing(true)
@@ -150,8 +138,8 @@ export default function PermissionsOnboardingModal() {
 						<DialogHeader className="items-center gap-2">
 							<DialogTitle>Enable notifications</DialogTitle>
 							<DialogDescription>
-								Enable notifications so you hear about new bookings, even
-								when the app isn&apos;t open.
+								Enable notifications so you hear about new bookings, even when
+								the app isn&apos;t open.
 							</DialogDescription>
 						</DialogHeader>
 					</div>

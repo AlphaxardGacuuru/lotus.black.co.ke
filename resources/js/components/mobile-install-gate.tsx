@@ -23,6 +23,23 @@ const OPEN_IN_BROWSER = [
 	/^\/privacy$/,
 ]
 
+// Back from Google sign-in to finish a booking (?checkout=1): "Continue with
+// Google" is the last step, so the page places the booking it left and then
+// shows it, before the install screen takes over on the next page.
+const CHECKOUT_RETURN =
+	/^\/customer\/businesses\/[^/]+$/.test(window.location.pathname) &&
+	new URLSearchParams(window.location.search).has("checkout")
+		? window.location.pathname
+		: null
+
+function finishingCheckout(pathname: string): boolean {
+	return (
+		CHECKOUT_RETURN !== null &&
+		(pathname === CHECKOUT_RETURN ||
+			/^\/customer\/bookings\/[^/]+$/.test(pathname))
+	)
+}
+
 /**
  * Whether this page is replaced by the install screen, so the onboarding
  * dialogs (mounted outside the gate) can stay out of its way.
@@ -41,7 +58,8 @@ export function useIsInstallGated(): boolean {
 	return (
 		mustInstall &&
 		Boolean(auth) &&
-		!OPEN_IN_BROWSER.some((path) => path.test(pathname))
+		!OPEN_IN_BROWSER.some((path) => path.test(pathname)) &&
+		!finishingCheckout(pathname)
 	)
 }
 

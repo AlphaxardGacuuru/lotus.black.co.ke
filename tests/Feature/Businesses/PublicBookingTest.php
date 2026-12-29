@@ -178,10 +178,11 @@ class PublicBookingTest extends TestCase
             ->assertJsonPath('data.durationMinutes', 90)
             ->json('data.slots.*.time');
 
-        // Open 08:00 to 20:00 by default: the last 90 minutes start at 18:30.
+        // Open 08:00 to 20:00 by default, on the hour and half past: the last 90 minutes start at 18:30.
         $this->assertSame('08:00', $slots[0]);
         $this->assertSame('18:30', end($slots));
-        $this->assertCount(43, $slots);
+        $this->assertCount(22, $slots);
+        $this->assertEmpty(collect($slots)->reject(fn (string $time) => in_array(substr($time, 3), ['00', '30'], true)));
     }
 
     public function test_a_customer_books_a_time(): void

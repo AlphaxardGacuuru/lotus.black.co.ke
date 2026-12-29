@@ -81,9 +81,9 @@ class Booking extends Model
     public const VISIT_TYPES = [self::ON_SITE, self::HOME_VISIT];
 
     /**
-     * Start times are offered on this grid, in minutes.
+     * Start times are offered on this grid, in minutes: on the hour and half past.
      */
-    public const SLOT_MINUTES = 15;
+    public const SLOT_MINUTES = 30;
 
     /**
      * How soon a new booking can start, in minutes from now.

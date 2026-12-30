@@ -98,7 +98,8 @@ const STEPS = [
 	{ key: "service", title: "Pick a service" },
 	{ key: "specialist", title: "Pick a specialist" },
 	{ key: "when", title: "Pick a time" },
-	{ key: "details", title: "Where and notes" },
+	{ key: "place", title: "Pick a place" },
+	{ key: "payment", title: "Pick a payment method" },
 ] as const
 
 type Step = (typeof STEPS)[number]["key"]
@@ -364,9 +365,10 @@ function StepHeader({
 
 /**
  * A business's booking page: pick a service, then a wizard with one decision
- * a step: who (when the business lets customers choose), when, then where
- * and any notes, which books it. Booking needs an account: the last step's
- * button signs guests in with Google, brings them back and books it.
+ * a step: who (when the business lets customers choose), when, where (with
+ * any notes), then how they'll pay, which books it. Booking needs an
+ * account: the last step's button signs guests in with Google, brings them
+ * back and books it.
  */
 export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	const navigate = useNavigate()
@@ -516,6 +518,10 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	// Google). Only an account made for them by a business is asked here.
 	const asksForTerms = Boolean(auth) && !auth?.termsAcceptedAt
 
+	const placeDone =
+		(!asksForPhone || customer.customerPhone.trim() !== "") &&
+		(visitType !== "home_visit" || customer.address.trim() !== "")
+
 	// The wizard's steps at this business, and how far the customer can go:
 	// a step shows only once the ones before it are done, so a refresh or an
 	// old link lands on the furthest step they can be on.
@@ -526,10 +532,12 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	const reachable: Step[] = steps.filter(
 		(key) =>
 			key === "service" ||
-			(Boolean(chosen) && (key !== "details" || Boolean(startsAt)))
+			(Boolean(chosen) &&
+				(key !== "place" || Boolean(startsAt)) &&
+				(key !== "payment" || (Boolean(startsAt) && placeDone)))
 	)
 	const wanted: Step = resuming
-		? "details"
+		? "payment"
 		: (steps.find((key) => key === requestedStep) ?? "service")
 	const step: Step = reachable.includes(wanted)
 		? wanted
@@ -683,6 +691,12 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 						)
 					) {
 						goTo("specialist")
+					} else if (
+						["visitType", "address", "customerPhone", "notes"].some(
+							(field) => errors[field]
+						)
+					) {
+						goTo("place")
 					}
 
 					toast.error("Couldn't book", {
@@ -702,29 +716,29 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 			return
 		}
 
-		if (step !== "details") {
+		if (step === "place" && !placeDone) {
+			setErrors({
+				...(asksForPhone && !customer.customerPhone.trim()
+					? { customerPhone: "Enter your phone number." }
+					: {}),
+				...(visitType === "home_visit" && !customer.address.trim()
+					? { address: "Enter your address." }
+					: {}),
+			})
+
+			return
+		}
+
+		if (step !== "payment") {
 			goTo(nextStep)
 
 			return
 		}
 
-		const missing: FieldErrors = {
-			...(asksForPhone && !customer.customerPhone.trim()
-				? { customerPhone: "Enter your phone number." }
-				: {}),
-			...(visitType === "home_visit" && !customer.address.trim()
-				? { address: "Enter your address." }
-				: {}),
-			...(asksForTerms && !termsAccepted
-				? {
-						terms:
-							"Please accept the Terms of Service and Privacy Policy to book.",
-					}
-				: {}),
-		}
-
-		if (Object.keys(missing).length > 0) {
-			setErrors(missing)
+		if (asksForTerms && !termsAccepted) {
+			setErrors({
+				terms: "Please accept the Terms of Service and Privacy Policy to book.",
+			})
 
 			return
 		}
@@ -747,7 +761,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	const bookResumed = useEffectEvent(() => {
 		clearDraft(id)
 		setResuming(false)
-		navigate({ href: stepHref("details"), replace: true })
+		navigate({ href: stepHref("payment"), replace: true })
 
 		if (chosenSlot) {
 			submit(chosenSlot.startsAt)
@@ -795,14 +809,14 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 		.map(([, message]) => message)
 
 	const subtitle =
-		step === "details" && chosenSlot
+		(step === "place" || step === "payment") && chosenSlot
 			? `${chosen?.name} · ${startsAtText(chosenSlot.startsAt)} – ${timeText(endsAt(chosenSlot.startsAt, duration))}${pickedNames.length > 0 ? ` with ${pickedNames.join(" and ")}` : ""}`
 			: step === "when" && pickedNames.length > 0
 				? `${chosen?.name} with ${pickedNames.join(" and ")}`
 				: `${chosen?.name} at ${business.name}`
 
 	const nextButton =
-		step === "details" ? (
+		step === "payment" ? (
 			<Button
 				type="submit"
 				size="sm"
@@ -830,6 +844,27 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 				<ArrowRight className="size-4" />
 			</Button>
 		)
+
+	// Switching to a home visit can make the time they picked unavailable.
+	const slotTakenNotice = slotTaken && (
+		<p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+			That time isn't free for{" "}
+			{visitType === "home_visit"
+				? "a home visit"
+				: `a visit to ${business.name}`}
+			.{" "}
+			<a
+				href={stepHref("when")}
+				onClick={(event) => {
+					event.preventDefault()
+					goTo("when")
+				}}
+				className="text-primary underline">
+				Pick another time
+			</a>
+			.
+		</p>
+	)
 
 	return (
 		<>
@@ -1128,8 +1163,8 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 				)}
 				{/* When End */}
 
-				{/* Details Start */}
-				{step === "details" && chosen && (
+				{/* Place Start */}
+				{step === "place" && chosen && (
 					<div className="space-y-6">
 						{visitTypes.length > 1 ? (
 							<div className="space-y-2">
@@ -1169,25 +1204,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 							</p>
 						)}
 
-						{slotTaken && (
-							<p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-								That time isn't free for{" "}
-								{visitType === "home_visit"
-									? "a home visit"
-									: `a visit to ${business.name}`}
-								.{" "}
-								<a
-									href={stepHref("when")}
-									onClick={(event) => {
-										event.preventDefault()
-										goTo("when")
-									}}
-									className="text-primary underline">
-									Pick another time
-								</a>
-								.
-							</p>
-						)}
+						{slotTakenNotice}
 
 						{visitType === "home_visit" && (
 							<>
@@ -1234,10 +1251,18 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 							error={errors.notes}
 						/>
 						{/* Notes End */}
+					</div>
+				)}
+				{/* Place End */}
+
+				{/* Payment Start */}
+				{step === "payment" && chosen && (
+					<div className="space-y-6">
+						{slotTakenNotice}
 
 						<div className="space-y-2">
-							<p className="text-sm font-medium">
-								Pay after your treatment with
+							<p className="text-sm text-muted-foreground">
+								You pay {business.name} after your treatment.
 							</p>
 							{/* Payment Method Start */}
 							<ToggleGroup
@@ -1331,7 +1356,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 						)}
 					</div>
 				)}
-				{/* Details End */}
+				{/* Payment End */}
 			</form>
 
 			{showsBottomBar && chosen && (

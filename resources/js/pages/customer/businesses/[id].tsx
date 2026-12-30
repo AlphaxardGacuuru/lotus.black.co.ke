@@ -5,6 +5,7 @@ import {
 	useMemo,
 	useState,
 	type FormEvent,
+	type ReactNode,
 } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate, useSearch } from "@tanstack/react-router"
@@ -89,21 +90,18 @@ const EMPTY_CUSTOMER: Customer = {
 
 /**
  * The booking's steps, in order; each has its own URL (?step=when) so back
- * works. Picking a service is the business's page, and the rest is the wizard.
+ * works. Picking a service is the business's page, and the rest is the
+ * wizard, one decision a step. Choosing a specialist is only a step at
+ * businesses that let customers choose.
  */
 const STEPS = [
 	{ key: "service", title: "Pick a service" },
+	{ key: "specialist", title: "Pick a specialist" },
 	{ key: "when", title: "Pick a time" },
-	{ key: "details", title: "Your details" },
-	{ key: "confirm", title: "Confirm booking" },
+	{ key: "details", title: "Where and notes" },
 ] as const
 
 type Step = (typeof STEPS)[number]["key"]
-
-const WIZARD_STEPS = STEPS.slice(1)
-
-/** Fields the server can reject, by the step they're on. */
-const DETAIL_FIELDS = ["customerPhone", "address", "notes", "paymentMethod"]
 
 /** "Any" in a treatment's specialist picker. */
 const ANY_SPECIALIST = "any"
@@ -306,40 +304,69 @@ function TreatmentRow({
 	)
 }
 
-/** A wizard step's title, large on the left, with how far along they are on the right. */
-function StepHeading({ step, subtitle }: { step: Step; subtitle: string }) {
-	const index = WIZARD_STEPS.findIndex((each) => each.key === step)
+/**
+ * The top of a wizard step: back and next on one row, then the step's title,
+ * large on the left, with how far along they are on the right, over a bar
+ * per step.
+ */
+function StepHeader({
+	steps,
+	step,
+	subtitle,
+	backHref,
+	next,
+}: {
+	steps: Step[]
+	step: Step
+	subtitle: string
+	backHref: string
+	next: ReactNode
+}) {
+	const index = steps.indexOf(step)
 
 	return (
-		<div className="flex items-start justify-between gap-4">
-			<div className="min-w-0">
-				<h1 className="text-3xl font-bold tracking-tight">
-					{WIZARD_STEPS[index].title}
-				</h1>
-				<p className="truncate text-sm text-muted-foreground">{subtitle}</p>
+		<div className="space-y-4">
+			<div className="flex items-center justify-between gap-3">
+				<Link
+					href={backHref}
+					variant="outline"
+					size="sm"
+					icon={<ArrowLeft className="size-4" />}
+					text="Back"
+				/>
+				{next}
 			</div>
-			<span className="shrink-0 pt-2 text-sm font-medium text-muted-foreground tabular-nums">
-				{index + 1}/{WIZARD_STEPS.length}
-			</span>
-		</div>
-	)
-}
-
-/** A line of the booking summary on the confirm step. */
-function SummaryRow({ label, value }: { label: string; value: string }) {
-	return (
-		<div className="flex justify-between gap-4">
-			<dt className="text-muted-foreground">{label}</dt>
-			<dd className="text-right">{value}</dd>
+			<div className="flex items-start justify-between gap-4">
+				<div className="min-w-0">
+					<h1 className="text-3xl font-bold tracking-tight">
+						{STEPS.find((each) => each.key === step)?.title}
+					</h1>
+					<p className="truncate text-sm text-muted-foreground">{subtitle}</p>
+				</div>
+				<span className="shrink-0 pt-2 text-sm text-muted-foreground">
+					Step {index + 1} of {steps.length}
+				</span>
+			</div>
+			<div className="flex gap-1.5">
+				{steps.map((each, eachIndex) => (
+					<span
+						key={each}
+						className={cn(
+							"h-1.5 flex-1 rounded-full",
+							eachIndex <= index ? "bg-primary" : "bg-muted"
+						)}
+					/>
+				))}
+			</div>
 		</div>
 	)
 }
 
 /**
- * A business's booking page, one step at a time: pick a service, then where,
- * who (when the business lets customers choose), a day and a free time, then
- * their details, then confirm. Booking needs an account: the confirm button
- * signs guests in with Google and brings them back to finish.
+ * A business's booking page: pick a service, then a wizard with one decision
+ * a step: who (when the business lets customers choose), when, then where
+ * and any notes, which books it. Booking needs an account: the last step's
+ * button signs guests in with Google, brings them back and books it.
  */
 export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	const navigate = useNavigate()
@@ -354,7 +381,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	const { data: lastBooking } = useLastBooking(Boolean(auth))
 
 	const [resumed] = useState(() => resumedDraft(id))
-	// Back from Google: the confirm step until the booking they left is sent.
+	// Back from Google: the last step until the booking they left is sent.
 	const [resuming, setResuming] = useState(Boolean(resumed))
 	const [treatmentId, setTreatmentId] = useState<string | null>(
 		() => resumed?.treatmentIds[0] ?? null
@@ -442,7 +469,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	const hasPicks = chosenPicks.length > 0
 	const pickedNames = (business?.specialists ?? [])
 		.filter((specialist) => chosenPicks.includes(specialist.id))
-		.map((specialist) => specialist.name)
+		.map((specialist) => specialist.name.split(" ")[0])
 
 	/**
 	 * The specialist chips changed: "Any" clears the picks, and a
@@ -475,6 +502,8 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 		availability.data?.date === date && !availability.isFetching
 	// A time picked earlier stays only while it's still free for the choices.
 	const chosenSlot = slots.find((slot) => slot.startsAt === startsAt) ?? null
+	// Switching to a home visit on the last step can make the time they picked unavailable.
+	const slotTaken = Boolean(startsAt) && slotsLoaded && !chosenSlot
 
 	const setField = (field: keyof Customer, value: string) =>
 		setCustomer((current) => ({ ...current, [field]: value }))
@@ -487,25 +516,26 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	// Google). Only an account made for them by a business is asked here.
 	const asksForTerms = Boolean(auth) && !auth?.termsAcceptedAt
 
-	const detailsDone =
-		(!asksForPhone || customer.customerPhone.trim() !== "") &&
-		(visitType !== "home_visit" || customer.address.trim() !== "")
-
-	// A step shows only once the ones before it are done; a refresh or an old
-	// link lands on the furthest step they can be on.
-	const reachable: Step[] = [
-		"service",
-		...(chosen ? (["when"] as const) : []),
-		...(chosen && chosenSlot ? (["details"] as const) : []),
-		...(chosen && chosenSlot && detailsDone ? (["confirm"] as const) : []),
-	]
+	// The wizard's steps at this business, and how far the customer can go:
+	// a step shows only once the ones before it are done, so a refresh or an
+	// old link lands on the furthest step they can be on.
+	const steps: Step[] = STEPS.map((each) => each.key).filter(
+		(key) => key !== "specialist" || picksSpecialist
+	)
+	const wizardSteps = steps.slice(1)
+	const reachable: Step[] = steps.filter(
+		(key) =>
+			key === "service" ||
+			(Boolean(chosen) && (key !== "details" || Boolean(startsAt)))
+	)
 	const wanted: Step = resuming
-		? "confirm"
-		: (STEPS.find((each) => each.key === requestedStep)?.key ?? "service")
+		? "details"
+		: (steps.find((key) => key === requestedStep) ?? "service")
 	const step: Step = reachable.includes(wanted)
 		? wanted
 		: reachable[reachable.length - 1]
-	const previousStep = STEPS[STEPS.findIndex((each) => each.key === step) - 1]
+	const previousStep = steps[steps.indexOf(step) - 1]
+	const nextStep = steps[steps.indexOf(step) + 1]
 
 	const stepHref = (to: Step) =>
 		to === "service"
@@ -525,7 +555,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 			setDayChosen(false)
 		}
 
-		goTo("when")
+		goTo(steps[1])
 	}
 
 	const dates = useMemo(
@@ -552,7 +582,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	}, [dayChosen, business, chosen, dates, date, visitType, slotsLoaded, slots])
 
 	// Tells SupportButton the bottom bar is showing, so it moves up out of the way.
-	const showsBottomBar = Boolean(chosen)
+	const showsBottomBar = step === "service" && Boolean(chosen)
 
 	useEffect(() => {
 		if (!showsBottomBar) {
@@ -647,8 +677,12 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 						setStartsAt(null)
 						availability.refetch()
 						goTo("when")
-					} else if (DETAIL_FIELDS.some((field) => errors[field])) {
-						goTo("details")
+					} else if (
+						Object.keys(errors).some((field) =>
+							field.startsWith("specialistIds")
+						)
+					) {
+						goTo("specialist")
 					}
 
 					toast.error("Couldn't book", {
@@ -662,54 +696,40 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	const onSubmit = (event: FormEvent) => {
 		event.preventDefault()
 
-		if (step === "service") {
-			goTo("when")
+		if (step === "when" && !chosenSlot) {
+			setErrors({ startsAt: "Pick a time." })
 
 			return
 		}
 
-		if (step === "when") {
-			if (!chosenSlot) {
-				setErrors({ startsAt: "Pick a time." })
-
-				return
-			}
-
-			goTo("details")
+		if (step !== "details") {
+			goTo(nextStep)
 
 			return
 		}
 
-		if (step === "details") {
-			if (!detailsDone) {
-				setErrors({
-					...(asksForPhone && !customer.customerPhone.trim()
-						? { customerPhone: "Enter your phone number." }
-						: {}),
-					...(visitType === "home_visit" && !customer.address.trim()
-						? { address: "Enter your address." }
-						: {}),
-				})
+		const missing: FieldErrors = {
+			...(asksForPhone && !customer.customerPhone.trim()
+				? { customerPhone: "Enter your phone number." }
+				: {}),
+			...(visitType === "home_visit" && !customer.address.trim()
+				? { address: "Enter your address." }
+				: {}),
+			...(asksForTerms && !termsAccepted
+				? {
+						terms:
+							"Please accept the Terms of Service and Privacy Policy to book.",
+					}
+				: {}),
+		}
 
-				return
-			}
-
-			goTo("confirm")
+		if (Object.keys(missing).length > 0) {
+			setErrors(missing)
 
 			return
 		}
 
 		if (!chosenSlot) {
-			goTo("when")
-
-			return
-		}
-
-		if (asksForTerms && !termsAccepted) {
-			setErrors({
-				terms: "Please accept the Terms of Service and Privacy Policy to book.",
-			})
-
 			return
 		}
 
@@ -727,7 +747,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 	const bookResumed = useEffectEvent(() => {
 		clearDraft(id)
 		setResuming(false)
-		navigate({ href: stepHref("confirm"), replace: true })
+		navigate({ href: stepHref("details"), replace: true })
 
 		if (chosenSlot) {
 			submit(chosenSlot.startsAt)
@@ -774,249 +794,225 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 		.filter(([field]) => field.startsWith("treatmentIds"))
 		.map(([, message]) => message)
 
-	const nextLabel =
-		step === "service"
-			? `Continue with ${chosen?.name}`
-			: step === "when"
-				? chosenSlot
-					? `Continue · ${startsAtText(chosenSlot.startsAt)}`
-					: "Pick a time"
-				: step === "details"
-					? "Review booking"
-					: auth
-						? `Book · ${kes(total)}`
-						: "Continue with Google to book"
+	const subtitle =
+		step === "details" && chosenSlot
+			? `${chosen?.name} · ${startsAtText(chosenSlot.startsAt)} – ${timeText(endsAt(chosenSlot.startsAt, duration))}${pickedNames.length > 0 ? ` with ${pickedNames.join(" and ")}` : ""}`
+			: step === "when" && pickedNames.length > 0
+				? `${chosen?.name} with ${pickedNames.join(" and ")}`
+				: `${chosen?.name} at ${business.name}`
+
+	const nextButton =
+		step === "details" ? (
+			<Button
+				type="submit"
+				size="sm"
+				disabled={
+					!business.isTakingBookings ||
+					!chosenSlot ||
+					book.isPending ||
+					redirecting
+				}>
+				{book.isPending || redirecting ? (
+					<Spinner />
+				) : auth ? (
+					<CalendarCheck className="size-4" />
+				) : (
+					<GoogleIcon />
+				)}
+				Book · {kes(total)}
+			</Button>
+		) : (
+			<Button
+				type="submit"
+				size="sm"
+				disabled={step === "when" && !chosenSlot}>
+				Next
+				<ArrowRight className="size-4" />
+			</Button>
+		)
 
 	return (
 		<>
 			<Head title={business.name} />
 
 			<form
-				id="booking"
 				onSubmit={onSubmit}
-				className="space-y-6 pb-24">
+				className={cn("space-y-6", step === "service" && "pb-24")}>
 				{step === "service" ? (
-					<Link
-						href="/customer/dashboard"
-						variant="outline"
-						size="sm"
-						icon={<ArrowLeft className="size-4" />}
-						text="All businesses"
-					/>
-				) : (
-					<Link
-						href={stepHref(previousStep.key)}
-						variant="outline"
-						size="sm"
-						icon={<ArrowLeft className="size-4" />}
-						text="Back"
-					/>
-				)}
+					<>
+						<Link
+							href="/customer/dashboard"
+							variant="outline"
+							size="sm"
+							icon={<ArrowLeft className="size-4" />}
+							text="All businesses"
+						/>
 
-				{/* Business Start */}
-				{step === "service" ? (
-					<div className="space-y-2">
-						<h1 className="text-2xl font-bold">{business.name}</h1>
-						<div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
-							<span className="flex items-center gap-1">
-								<MapPin className="size-4" />
-								{business.location}
-							</span>
-							<a
-								href={`tel:${business.phone}`}
-								className="flex items-center gap-1 text-primary hover:underline">
-								<Phone className="size-4" />
-								{business.phone}
-							</a>
-							{business.offersHomeVisits && (
+						{/* Business Start */}
+						<div className="space-y-2">
+							<h1 className="text-2xl font-bold">{business.name}</h1>
+							<div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted-foreground">
 								<span className="flex items-center gap-1">
-									<Home className="size-4" />
-									{business.offersOnSite
-										? "Home visits too"
-										: "Home visits only"}
+									<MapPin className="size-4" />
+									{business.location}
 								</span>
+								<a
+									href={`tel:${business.phone}`}
+									className="flex items-center gap-1 text-primary hover:underline">
+									<Phone className="size-4" />
+									{business.phone}
+								</a>
+								{business.offersHomeVisits && (
+									<span className="flex items-center gap-1">
+										<Home className="size-4" />
+										{business.offersOnSite
+											? "Home visits too"
+											: "Home visits only"}
+									</span>
+								)}
+							</div>
+							{business.description && (
+								<p className="text-sm">{business.description}</p>
+							)}
+							{!business.isTakingBookings && (
+								<p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+									{business.name} isn't taking bookings right now. Check back
+									later, or call them.
+								</p>
+							)}
+							{business.openingHours && (
+								<details className="text-sm">
+									<summary className="flex cursor-pointer items-center gap-1 text-muted-foreground">
+										<Clock className="size-4" />
+										Today {hoursText(todaysHours(business.openingHours))}
+									</summary>
+									<dl className="mt-2 grid max-w-xs grid-cols-2 gap-x-4 gap-y-1">
+										{DAYS.map((day) => (
+											<Fragment key={day}>
+												<dt className="text-muted-foreground">
+													{DAY_NAMES[day]}
+												</dt>
+												<dd className="tabular-nums">
+													{hoursText(business.openingHours?.[day])}
+												</dd>
+											</Fragment>
+										))}
+									</dl>
+								</details>
 							)}
 						</div>
-						{business.description && (
-							<p className="text-sm">{business.description}</p>
+						{/* Business End */}
+
+						{/* Services Start */}
+						{categories.length === 0 ? (
+							<Card>
+								<CardContent className="py-10 text-center text-muted-foreground">
+									No services to book right now.
+								</CardContent>
+							</Card>
+						) : (
+							categories.map(([category, treatments]) => (
+								<section
+									key={category}
+									className="space-y-2">
+									<h2 className="text-lg font-bold tracking-wide text-foreground uppercase">
+										{category}
+									</h2>
+									<Card className="gap-0 overflow-hidden py-0">
+										{treatments.map((treatment, index) => (
+											<Fragment key={treatment.id}>
+												{/* A subcategory's heading (Deep tissue under Massage), before its first treatment. */}
+												{treatment.subcategory &&
+													treatment.subcategory !==
+														treatments[index - 1]?.subcategory && (
+														<p className="px-4 pt-3 pb-1 text-sm font-semibold text-primary">
+															{treatment.subcategory}
+														</p>
+													)}
+												<TreatmentRow
+													treatment={treatment}
+													chosen={treatment.id === treatmentId}
+													disabled={!business.isTakingBookings}
+													onChoose={() => choose(treatment)}
+												/>
+											</Fragment>
+										))}
+									</Card>
+								</section>
+							))
 						)}
-						{!business.isTakingBookings && (
-							<p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-								{business.name} isn't taking bookings right now. Check back
-								later, or call them.
-							</p>
-						)}
-						{business.openingHours && (
-							<details className="text-sm">
-								<summary className="flex cursor-pointer items-center gap-1 text-muted-foreground">
-									<Clock className="size-4" />
-									Today {hoursText(todaysHours(business.openingHours))}
-								</summary>
-								<dl className="mt-2 grid max-w-xs grid-cols-2 gap-x-4 gap-y-1">
-									{DAYS.map((day) => (
-										<Fragment key={day}>
-											<dt className="text-muted-foreground">
-												{DAY_NAMES[day]}
-											</dt>
-											<dd className="tabular-nums">
-												{hoursText(business.openingHours?.[day])}
-											</dd>
-										</Fragment>
-									))}
-								</dl>
-							</details>
-						)}
-					</div>
+						{/* Services End */}
+					</>
 				) : (
-					<StepHeading
+					<StepHeader
+						steps={wizardSteps}
 						step={step}
-						subtitle={`${chosen?.name} at ${business.name}`}
+						subtitle={subtitle}
+						backHref={stepHref(previousStep)}
+						next={nextButton}
 					/>
 				)}
-				{/* Business End */}
 
-				{/* Services Start */}
-				{step === "service" &&
-					(categories.length === 0 ? (
-						<Card>
-							<CardContent className="py-10 text-center text-muted-foreground">
-								No services to book right now.
-							</CardContent>
-						</Card>
-					) : (
-						categories.map(([category, treatments]) => (
-							<section
-								key={category}
-								className="space-y-2">
-								<h2 className="text-lg font-bold tracking-wide text-foreground uppercase">
-									{category}
-								</h2>
-								<Card className="gap-0 overflow-hidden py-0">
-									{treatments.map((treatment, index) => (
-										<Fragment key={treatment.id}>
-											{/* A subcategory's heading (Deep tissue under Massage), before its first treatment. */}
-											{treatment.subcategory &&
-												treatment.subcategory !==
-													treatments[index - 1]?.subcategory && (
-													<p className="px-4 pt-3 pb-1 text-sm font-semibold text-primary">
-														{treatment.subcategory}
-													</p>
-												)}
-											<TreatmentRow
-												treatment={treatment}
-												chosen={treatment.id === treatmentId}
-												disabled={!business.isTakingBookings}
-												onChoose={() => choose(treatment)}
+				{/* Specialist Start */}
+				{step === "specialist" && chosen && (
+					<div className="space-y-2">
+						<p className="text-sm text-muted-foreground">
+							{chosen.specialistsRequired > 1
+								? `${chosen.name} takes ${chosen.specialistsRequired} specialists. Pick up to ${chosen.specialistsRequired}, or leave it on Any to see the most times.`
+								: "Leave it on Any to see the most times."}
+						</p>
+						{/* Specialists Start */}
+						<ToggleGroup
+							type="multiple"
+							variant="outline"
+							aria-label={`Specialists for ${chosen.name}`}
+							value={hasPicks ? chosenPicks : [ANY_SPECIALIST]}
+							onValueChange={(values) => pick(chosen, values)}
+							className="flex flex-wrap justify-start gap-2">
+							<ToggleGroupItem
+								value={ANY_SPECIALIST}
+								className={cn(CHIP, CHOSEN_TOGGLE, SPECIALIST_TILE)}>
+								<span className="flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground">
+									<Users className="size-6" />
+								</span>
+								Any
+							</ToggleGroupItem>
+							{specialistsFor(chosen, business.specialists).map(
+								(specialist) => (
+									<ToggleGroupItem
+										key={specialist.id}
+										value={specialist.id}
+										className={cn(CHIP, CHOSEN_TOGGLE, SPECIALIST_TILE)}>
+										<Avatar className="size-14">
+											<AvatarImage
+												src={specialist.avatar ?? undefined}
+												alt={specialist.name}
+												className="object-cover"
 											/>
-										</Fragment>
-									))}
-								</Card>
-							</section>
-						))
-					))}
-				{/* Services End */}
+											<AvatarFallback className="text-base text-muted-foreground">
+												{getInitials(specialist.name)}
+											</AvatarFallback>
+										</Avatar>
+										<span className="w-full truncate">
+											{specialist.name.split(" ")[0]}
+										</span>
+									</ToggleGroupItem>
+								)
+							)}
+						</ToggleGroup>
+						{/* Specialists End */}
+						{errors[`specialistIds.${chosen.id}`] && (
+							<p className="text-sm text-destructive">
+								{errors[`specialistIds.${chosen.id}`]}
+							</p>
+						)}
+					</div>
+				)}
+				{/* Specialist End */}
 
 				{/* When Start */}
 				{step === "when" && chosen && (
 					<div className="space-y-6">
-						{visitTypes.length > 1 ? (
-							<div className="space-y-2">
-								<p className="text-sm font-medium">Where?</p>
-								{/* Visit Type Start */}
-								<ToggleGroup
-									type="single"
-									variant="outline"
-									value={visitType}
-									onValueChange={(value) =>
-										value && setVisitChoice(value as VisitType)
-									}
-									className="w-full">
-									<ToggleGroupItem
-										value="on_site"
-										className={cn("flex-1", CHOSEN_TOGGLE)}>
-										<Store className="size-4" />
-										At {business.name}
-									</ToggleGroupItem>
-									<ToggleGroupItem
-										value="home_visit"
-										className={cn("flex-1", CHOSEN_TOGGLE)}>
-										<Home className="size-4" />
-										Home visit
-									</ToggleGroupItem>
-								</ToggleGroup>
-								{/* Visit Type End */}
-								{errors.visitType && (
-									<p className="text-sm text-destructive">{errors.visitType}</p>
-								)}
-							</div>
-						) : (
-							<p className="text-sm text-muted-foreground">
-								{visitType === "home_visit"
-									? `${business.name} comes to you: home visits only.`
-									: `At ${business.name}, ${business.location}.`}
-							</p>
-						)}
-
-						{picksSpecialist && (
-							<div className="space-y-2">
-								<div>
-									<p className="text-sm font-medium">
-										Who would you like? (optional)
-									</p>
-									<p className="text-sm text-muted-foreground">
-										{chosen.specialistsRequired > 1
-											? `Pick up to ${chosen.specialistsRequired}, or leave it on Any available.`
-											: "Leave it on Any to see the most times."}
-									</p>
-								</div>
-								{/* Specialists Start */}
-								<ToggleGroup
-									type="multiple"
-									variant="outline"
-									aria-label={`Specialists for ${chosen.name}`}
-									value={hasPicks ? chosenPicks : [ANY_SPECIALIST]}
-									onValueChange={(values) => pick(chosen, values)}
-									className="flex flex-wrap justify-start gap-2">
-									<ToggleGroupItem
-										value={ANY_SPECIALIST}
-										className={cn(CHIP, CHOSEN_TOGGLE, SPECIALIST_TILE)}>
-										<span className="flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground">
-											<Users className="size-6" />
-										</span>
-										Any
-									</ToggleGroupItem>
-									{specialistsFor(chosen, business.specialists).map(
-										(specialist) => (
-											<ToggleGroupItem
-												key={specialist.id}
-												value={specialist.id}
-												className={cn(CHIP, CHOSEN_TOGGLE, SPECIALIST_TILE)}>
-												<Avatar className="size-14">
-													<AvatarImage
-														src={specialist.avatar ?? undefined}
-														alt={specialist.name}
-														className="object-cover"
-													/>
-													<AvatarFallback className="text-base text-muted-foreground">
-														{getInitials(specialist.name)}
-													</AvatarFallback>
-												</Avatar>
-												<span className="w-full truncate">
-													{specialist.name.split(" ")[0]}
-												</span>
-											</ToggleGroupItem>
-										)
-									)}
-								</ToggleGroup>
-								{/* Specialists End */}
-								{errors[`specialistIds.${chosen.id}`] && (
-									<p className="text-sm text-destructive">
-										{errors[`specialistIds.${chosen.id}`]}
-									</p>
-								)}
-							</div>
-						)}
-
 						<div className="space-y-2">
 							<p className="text-sm font-medium">Day</p>
 							{/* Day Start */}
@@ -1073,7 +1069,7 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 									No free times on this day
 									{hasPicks && " with the specialists you picked"}. Try another
 									day
-									{hasPicks && " or pick Any"}.
+									{hasPicks && " or go back and pick Any"}.
 								</p>
 							) : (
 								<>
@@ -1133,8 +1129,66 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 				{/* When End */}
 
 				{/* Details Start */}
-				{step === "details" && (
+				{step === "details" && chosen && (
 					<div className="space-y-6">
+						{visitTypes.length > 1 ? (
+							<div className="space-y-2">
+								<p className="text-sm font-medium">Where?</p>
+								{/* Visit Type Start */}
+								<ToggleGroup
+									type="single"
+									variant="outline"
+									value={visitType}
+									onValueChange={(value) =>
+										value && setVisitChoice(value as VisitType)
+									}
+									className="w-full">
+									<ToggleGroupItem
+										value="on_site"
+										className={cn("flex-1", CHOSEN_TOGGLE)}>
+										<Store className="size-4" />
+										At {business.name}
+									</ToggleGroupItem>
+									<ToggleGroupItem
+										value="home_visit"
+										className={cn("flex-1", CHOSEN_TOGGLE)}>
+										<Home className="size-4" />
+										Home visit
+									</ToggleGroupItem>
+								</ToggleGroup>
+								{/* Visit Type End */}
+								{errors.visitType && (
+									<p className="text-sm text-destructive">{errors.visitType}</p>
+								)}
+							</div>
+						) : (
+							<p className="text-sm text-muted-foreground">
+								{visitType === "home_visit"
+									? `${business.name} comes to you: home visits only.`
+									: `At ${business.name}, ${business.location}.`}
+							</p>
+						)}
+
+						{slotTaken && (
+							<p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
+								That time isn't free for{" "}
+								{visitType === "home_visit"
+									? "a home visit"
+									: `a visit to ${business.name}`}
+								.{" "}
+								<a
+									href={stepHref("when")}
+									onClick={(event) => {
+										event.preventDefault()
+										goTo("when")
+									}}
+									className="text-primary underline">
+									Pick another time
+								</a>
+								.
+							</p>
+						)}
+
 						{visitType === "home_visit" && (
 							<>
 								{/* Address Start */}
@@ -1210,58 +1264,10 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 								</p>
 							)}
 						</div>
-					</div>
-				)}
-				{/* Details End */}
-
-				{/* Confirm Start */}
-				{step === "confirm" && chosen && chosenSlot && (
-					<div className="space-y-6">
-						<dl className="space-y-2 text-sm">
-							<SummaryRow
-								label="Service"
-								value={
-									chosen.subcategory
-										? `${chosen.subcategory} · ${chosen.name}`
-										: chosen.name
-								}
-							/>
-							<SummaryRow
-								label="When"
-								value={`${startsAtText(chosenSlot.startsAt)} – ${timeText(endsAt(chosenSlot.startsAt, duration))}`}
-							/>
-							<SummaryRow
-								label="Where"
-								value={
-									visitType === "home_visit"
-										? customer.address
-										: `${business.name}, ${business.location}`
-								}
-							/>
-							{picksSpecialist && (
-								<SummaryRow
-									label="With"
-									value={
-										pickedNames.length > 0
-											? pickedNames.join(", ")
-											: "Any available specialist"
-									}
-								/>
-							)}
-							<SummaryRow
-								label="Pay with"
-								value={paymentMethod === "cash" ? "Cash" : "M-Pesa"}
-							/>
-						</dl>
 
 						<ul className="space-y-1 border-t pt-4 text-sm">
 							<li className="flex justify-between gap-2">
-								<span>
-									{chosen.name}{" "}
-									<span className="text-muted-foreground">
-										({durationText(duration)})
-									</span>
-								</span>
+								<span>{chosen.name}</span>
 								<span className="tabular-nums">{kes(subtotal)}</span>
 							</li>
 							{visitType === "home_visit" && (
@@ -1287,15 +1293,12 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 							<p className="text-sm text-destructive">{treatmentErrors[0]}</p>
 						)}
 
-						<div className="rounded-lg bg-muted p-3 text-sm">
-							<p className="font-medium">Cancellation policy</p>
-							<p className="text-muted-foreground">
-								{business.cancellationNoticeHours > 0
-									? `Cancel free up to ${business.cancellationNoticeHours} ${business.cancellationNoticeHours === 1 ? "hour" : "hours"} before your booking.`
-									: "Cancel free any time before your booking starts."}{" "}
-								{business.cancellationPolicy}
-							</p>
-						</div>
+						<p className="text-sm text-muted-foreground">
+							{business.cancellationNoticeHours > 0
+								? `Cancel free up to ${business.cancellationNoticeHours} ${business.cancellationNoticeHours === 1 ? "hour" : "hours"} before your booking.`
+								: "Cancel free any time before your booking starts."}{" "}
+							{business.cancellationPolicy}
+						</p>
 
 						{asksForTerms && (
 							<>
@@ -1314,50 +1317,37 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 						)}
 
 						{auth ? (
-							<p className="text-center text-sm text-muted-foreground">
+							<p className="text-sm text-muted-foreground">
 								Booking as {auth.name} ({auth.email}
 								{profilePhone && `, ${profilePhone}`})
 							</p>
 						) : (
-							<div className="space-y-2">
-								<p className="text-center text-sm text-muted-foreground">
-									Sign in with Google to finish booking. We'll bring you
-									straight back to it.
+							<div className="space-y-1 text-sm text-muted-foreground">
+								<p>
+									Book signs you in with Google, then books it straight away.
 								</p>
 								<LegalLinks notice="By continuing, you agree to our" />
 							</div>
 						)}
 					</div>
 				)}
-				{/* Confirm End */}
+				{/* Details End */}
 			</form>
 
-			{chosen && (
-				// Floats above the bottom nav on phones, and clear of the sidebar on wider
-				// screens. The help button moves up above it (see SupportButton).
+			{showsBottomBar && chosen && (
+				// Back on the services with one chosen: floats above the bottom nav on
+				// phones, and clear of the sidebar on wider screens. The help button
+				// moves up above it (see SupportButton).
 				<div className="pointer-events-none fixed inset-x-0 bottom-28 z-30 px-3 md:bottom-6 md:pl-[calc(var(--sidebar-width)+0.75rem)]">
 					<div className="pointer-events-auto mx-auto max-w-3xl rounded-md shadow-lg">
 						<Button
-							type="submit"
-							form="booking"
+							type="button"
 							size="lg"
 							className="w-full"
-							disabled={
-								!business.isTakingBookings ||
-								(step === "when" && !chosenSlot) ||
-								(step === "confirm" && (book.isPending || redirecting))
-							}>
-							{step === "confirm" &&
-								(auth ? (
-									<CalendarCheck className="size-4" />
-								) : redirecting ? (
-									<Spinner />
-								) : (
-									<GoogleIcon />
-								))}
-							<span className="truncate">{nextLabel}</span>
-							{step !== "confirm" && <ArrowRight className="size-4" />}
-							{book.isPending && <Spinner />}
+							disabled={!business.isTakingBookings}
+							onClick={() => goTo(steps[1])}>
+							<span className="truncate">Continue with {chosen.name}</span>
+							<ArrowRight className="size-4" />
 						</Button>
 					</div>
 				</div>

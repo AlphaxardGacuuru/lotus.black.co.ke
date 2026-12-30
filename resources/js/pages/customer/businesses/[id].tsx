@@ -87,15 +87,20 @@ const EMPTY_CUSTOMER: Customer = {
 	address: "",
 }
 
-/** The booking's steps, in order; each has its own URL (?step=when) so back works. */
+/**
+ * The booking's steps, in order; each has its own URL (?step=when) so back
+ * works. Picking a service is the business's page, and the rest is the wizard.
+ */
 const STEPS = [
 	{ key: "service", title: "Pick a service" },
 	{ key: "when", title: "Pick a time" },
 	{ key: "details", title: "Your details" },
-	{ key: "confirm", title: "Confirm" },
+	{ key: "confirm", title: "Confirm booking" },
 ] as const
 
 type Step = (typeof STEPS)[number]["key"]
+
+const WIZARD_STEPS = STEPS.slice(1)
 
 /** Fields the server can reject, by the step they're on. */
 const DETAIL_FIELDS = ["customerPhone", "address", "notes", "paymentMethod"]
@@ -301,29 +306,21 @@ function TreatmentRow({
 	)
 }
 
-/** Where the customer is in the booking: "Step 2 of 4 · Pick a time" over a bar per step. */
-function StepProgress({ step }: { step: Step }) {
-	const index = STEPS.findIndex((each) => each.key === step)
+/** A wizard step's title, large on the left, with how far along they are on the right. */
+function StepHeading({ step, subtitle }: { step: Step; subtitle: string }) {
+	const index = WIZARD_STEPS.findIndex((each) => each.key === step)
 
 	return (
-		<div className="space-y-2">
-			<p className="text-sm text-muted-foreground">
-				Step {index + 1} of {STEPS.length} ·{" "}
-				<span className="font-medium text-foreground">
-					{STEPS[index].title}
-				</span>
-			</p>
-			<div className="grid grid-cols-4 gap-1.5">
-				{STEPS.map((each, eachIndex) => (
-					<span
-						key={each.key}
-						className={cn(
-							"h-1.5 rounded-full",
-							eachIndex <= index ? "bg-primary" : "bg-muted"
-						)}
-					/>
-				))}
+		<div className="flex items-start justify-between gap-4">
+			<div className="min-w-0">
+				<h1 className="text-3xl font-bold tracking-tight">
+					{WIZARD_STEPS[index].title}
+				</h1>
+				<p className="truncate text-sm text-muted-foreground">{subtitle}</p>
 			</div>
+			<span className="shrink-0 pt-2 text-sm font-medium text-muted-foreground tabular-nums">
+				{index + 1}/{WIZARD_STEPS.length}
+			</span>
 		</div>
 	)
 }
@@ -871,18 +868,12 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 						)}
 					</div>
 				) : (
-					<div>
-						<h1 className="text-xl font-bold">{business.name}</h1>
-						{chosen && (
-							<p className="text-sm text-muted-foreground">
-								{chosen.name} · {durationText(duration)} · {kes(subtotal)}
-							</p>
-						)}
-					</div>
+					<StepHeading
+						step={step}
+						subtitle={`${chosen?.name} at ${business.name}`}
+					/>
 				)}
 				{/* Business End */}
-
-				<StepProgress step={step} />
 
 				{/* Services Start */}
 				{step === "service" &&
@@ -927,426 +918,416 @@ export default function BusinessTreatmentsPage({ id }: { id: string }) {
 
 				{/* When Start */}
 				{step === "when" && chosen && (
-					<Card>
-						<CardContent className="space-y-6">
-							{visitTypes.length > 1 ? (
-								<div className="space-y-2">
-									<p className="text-sm font-medium">Where?</p>
-									{/* Visit Type Start */}
-									<ToggleGroup
-										type="single"
-										variant="outline"
-										value={visitType}
-										onValueChange={(value) =>
-											value && setVisitChoice(value as VisitType)
-										}
-										className="w-full">
-										<ToggleGroupItem
-											value="on_site"
-											className={cn("flex-1", CHOSEN_TOGGLE)}>
-											<Store className="size-4" />
-											At {business.name}
-										</ToggleGroupItem>
-										<ToggleGroupItem
-											value="home_visit"
-											className={cn("flex-1", CHOSEN_TOGGLE)}>
-											<Home className="size-4" />
-											Home visit
-										</ToggleGroupItem>
-									</ToggleGroup>
-									{/* Visit Type End */}
-									{errors.visitType && (
-										<p className="text-sm text-destructive">
-											{errors.visitType}
-										</p>
-									)}
-								</div>
-							) : (
-								<p className="text-sm text-muted-foreground">
-									{visitType === "home_visit"
-										? `${business.name} comes to you: home visits only.`
-										: `At ${business.name}, ${business.location}.`}
-								</p>
-							)}
-
-							{picksSpecialist && (
-								<div className="space-y-2">
-									<div>
-										<p className="text-sm font-medium">
-											Who would you like? (optional)
-										</p>
-										<p className="text-sm text-muted-foreground">
-											{chosen.specialistsRequired > 1
-												? `Pick up to ${chosen.specialistsRequired}, or leave it on Any available.`
-												: "Leave it on Any to see the most times."}
-										</p>
-									</div>
-									{/* Specialists Start */}
-									<ToggleGroup
-										type="multiple"
-										variant="outline"
-										aria-label={`Specialists for ${chosen.name}`}
-										value={hasPicks ? chosenPicks : [ANY_SPECIALIST]}
-										onValueChange={(values) => pick(chosen, values)}
-										className="flex flex-wrap justify-start gap-2">
-										<ToggleGroupItem
-											value={ANY_SPECIALIST}
-											className={cn(CHIP, CHOSEN_TOGGLE, SPECIALIST_TILE)}>
-											<span className="flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground">
-												<Users className="size-6" />
-											</span>
-											Any
-										</ToggleGroupItem>
-										{specialistsFor(chosen, business.specialists).map(
-											(specialist) => (
-												<ToggleGroupItem
-													key={specialist.id}
-													value={specialist.id}
-													className={cn(CHIP, CHOSEN_TOGGLE, SPECIALIST_TILE)}>
-													<Avatar className="size-14">
-														<AvatarImage
-															src={specialist.avatar ?? undefined}
-															alt={specialist.name}
-															className="object-cover"
-														/>
-														<AvatarFallback className="text-base text-muted-foreground">
-															{getInitials(specialist.name)}
-														</AvatarFallback>
-													</Avatar>
-													<span className="w-full truncate">
-														{specialist.name.split(" ")[0]}
-													</span>
-												</ToggleGroupItem>
-											)
-										)}
-									</ToggleGroup>
-									{/* Specialists End */}
-									{errors[`specialistIds.${chosen.id}`] && (
-										<p className="text-sm text-destructive">
-											{errors[`specialistIds.${chosen.id}`]}
-										</p>
-									)}
-								</div>
-							)}
-
+					<div className="space-y-6">
+						{visitTypes.length > 1 ? (
 							<div className="space-y-2">
-								<p className="text-sm font-medium">Day</p>
-								{/* Day Start */}
+								<p className="text-sm font-medium">Where?</p>
+								{/* Visit Type Start */}
 								<ToggleGroup
 									type="single"
 									variant="outline"
-									value={date}
-									onValueChange={(value) => {
-										if (value) {
-											setDate(value)
-											setDayChosen(true)
-										}
-									}}
-									className="-mx-1 flex justify-start gap-2 overflow-x-auto px-1 pb-2">
-									{dates.map((day) => (
-										<ToggleGroupItem
-											key={day}
-											value={day}
-											disabled={!mightBeOpen(business, day, visitType)}
-											aria-label={`${dayParts(day).weekday} ${dayParts(day).day}`}
-											className={cn(
-												CHIP,
-												CHOSEN_TOGGLE,
-												"h-auto min-w-16 flex-col gap-0 py-2"
-											)}>
-											<span className="text-xs">
-												{day === dates[0] ? "Today" : dayParts(day).weekday}
-											</span>
-											<span className="font-semibold">{dayParts(day).day}</span>
-										</ToggleGroupItem>
-									))}
+									value={visitType}
+									onValueChange={(value) =>
+										value && setVisitChoice(value as VisitType)
+									}
+									className="w-full">
+									<ToggleGroupItem
+										value="on_site"
+										className={cn("flex-1", CHOSEN_TOGGLE)}>
+										<Store className="size-4" />
+										At {business.name}
+									</ToggleGroupItem>
+									<ToggleGroupItem
+										value="home_visit"
+										className={cn("flex-1", CHOSEN_TOGGLE)}>
+										<Home className="size-4" />
+										Home visit
+									</ToggleGroupItem>
 								</ToggleGroup>
-								{/* Day End */}
+								{/* Visit Type End */}
+								{errors.visitType && (
+									<p className="text-sm text-destructive">{errors.visitType}</p>
+								)}
 							</div>
+						) : (
+							<p className="text-sm text-muted-foreground">
+								{visitType === "home_visit"
+									? `${business.name} comes to you: home visits only.`
+									: `At ${business.name}, ${business.location}.`}
+							</p>
+						)}
 
+						{picksSpecialist && (
 							<div className="space-y-2">
-								<p className="text-sm font-medium">Time</p>
-								{availability.isLoading ||
-								(availability.isFetching && availability.data?.date !== date) ||
-								(!dayChosen &&
-									slotsLoaded &&
-									slots.length === 0 &&
-									date !== dates[dates.length - 1]) ? (
-									<div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-										{Array.from({ length: 8 }, (_, index) => (
-											<Skeleton
-												key={index}
-												className="h-9"
-											/>
-										))}
-									</div>
-								) : slots.length === 0 ? (
-									<p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
-										No free times on this day
-										{hasPicks && " with the specialists you picked"}. Try
-										another day
-										{hasPicks && " or pick Any"}.
+								<div>
+									<p className="text-sm font-medium">
+										Who would you like? (optional)
 									</p>
-								) : (
-									<>
-										{/* Time Start */}
-										<ToggleGroup
-											type="single"
-											variant="outline"
-											value={chosenSlot?.startsAt ?? ""}
-											onValueChange={(value) => {
-												setStartsAt(value || null)
-												setErrors((current) => ({ ...current, startsAt: "" }))
-											}}
-											className="flex flex-col items-stretch gap-3">
-											{slotGroups(slots).map((group) => (
-												<div
-													key={group.name}
-													className="space-y-1">
-													<p className="text-xs text-muted-foreground">
-														{group.name}
-													</p>
-													<div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-														{group.slots.map((slot) => (
-															<ToggleGroupItem
-																key={slot.startsAt}
-																value={slot.startsAt}
-																className={cn(
-																	CHIP,
-																	CHOSEN_TOGGLE,
-																	"tabular-nums"
-																)}>
-																{slot.time}
-															</ToggleGroupItem>
-														))}
-													</div>
-												</div>
-											))}
-										</ToggleGroup>
-										{/* Time End */}
-										{chosenSlot && (
-											<p className="text-sm text-muted-foreground">
-												{chosen.name} takes {durationText(duration)}:{" "}
-												{timeRangeText(
-													chosenSlot.startsAt,
-													endsAt(chosenSlot.startsAt, duration)
-												)}
-												.
-											</p>
-										)}
-									</>
-								)}
-								{errors.startsAt && (
-									<p className="text-sm text-destructive">{errors.startsAt}</p>
+									<p className="text-sm text-muted-foreground">
+										{chosen.specialistsRequired > 1
+											? `Pick up to ${chosen.specialistsRequired}, or leave it on Any available.`
+											: "Leave it on Any to see the most times."}
+									</p>
+								</div>
+								{/* Specialists Start */}
+								<ToggleGroup
+									type="multiple"
+									variant="outline"
+									aria-label={`Specialists for ${chosen.name}`}
+									value={hasPicks ? chosenPicks : [ANY_SPECIALIST]}
+									onValueChange={(values) => pick(chosen, values)}
+									className="flex flex-wrap justify-start gap-2">
+									<ToggleGroupItem
+										value={ANY_SPECIALIST}
+										className={cn(CHIP, CHOSEN_TOGGLE, SPECIALIST_TILE)}>
+										<span className="flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground">
+											<Users className="size-6" />
+										</span>
+										Any
+									</ToggleGroupItem>
+									{specialistsFor(chosen, business.specialists).map(
+										(specialist) => (
+											<ToggleGroupItem
+												key={specialist.id}
+												value={specialist.id}
+												className={cn(CHIP, CHOSEN_TOGGLE, SPECIALIST_TILE)}>
+												<Avatar className="size-14">
+													<AvatarImage
+														src={specialist.avatar ?? undefined}
+														alt={specialist.name}
+														className="object-cover"
+													/>
+													<AvatarFallback className="text-base text-muted-foreground">
+														{getInitials(specialist.name)}
+													</AvatarFallback>
+												</Avatar>
+												<span className="w-full truncate">
+													{specialist.name.split(" ")[0]}
+												</span>
+											</ToggleGroupItem>
+										)
+									)}
+								</ToggleGroup>
+								{/* Specialists End */}
+								{errors[`specialistIds.${chosen.id}`] && (
+									<p className="text-sm text-destructive">
+										{errors[`specialistIds.${chosen.id}`]}
+									</p>
 								)}
 							</div>
-						</CardContent>
-					</Card>
+						)}
+
+						<div className="space-y-2">
+							<p className="text-sm font-medium">Day</p>
+							{/* Day Start */}
+							<ToggleGroup
+								type="single"
+								variant="outline"
+								value={date}
+								onValueChange={(value) => {
+									if (value) {
+										setDate(value)
+										setDayChosen(true)
+									}
+								}}
+								className="-mx-1 flex justify-start gap-2 overflow-x-auto px-1 pb-2">
+								{dates.map((day) => (
+									<ToggleGroupItem
+										key={day}
+										value={day}
+										disabled={!mightBeOpen(business, day, visitType)}
+										aria-label={`${dayParts(day).weekday} ${dayParts(day).day}`}
+										className={cn(
+											CHIP,
+											CHOSEN_TOGGLE,
+											"h-auto min-w-16 flex-col gap-0 py-2"
+										)}>
+										<span className="text-xs">
+											{day === dates[0] ? "Today" : dayParts(day).weekday}
+										</span>
+										<span className="font-semibold">{dayParts(day).day}</span>
+									</ToggleGroupItem>
+								))}
+							</ToggleGroup>
+							{/* Day End */}
+						</div>
+
+						<div className="space-y-2">
+							<p className="text-sm font-medium">Time</p>
+							{availability.isLoading ||
+							(availability.isFetching && availability.data?.date !== date) ||
+							(!dayChosen &&
+								slotsLoaded &&
+								slots.length === 0 &&
+								date !== dates[dates.length - 1]) ? (
+								<div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+									{Array.from({ length: 8 }, (_, index) => (
+										<Skeleton
+											key={index}
+											className="h-9"
+										/>
+									))}
+								</div>
+							) : slots.length === 0 ? (
+								<p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
+									No free times on this day
+									{hasPicks && " with the specialists you picked"}. Try another
+									day
+									{hasPicks && " or pick Any"}.
+								</p>
+							) : (
+								<>
+									{/* Time Start */}
+									<ToggleGroup
+										type="single"
+										variant="outline"
+										value={chosenSlot?.startsAt ?? ""}
+										onValueChange={(value) => {
+											setStartsAt(value || null)
+											setErrors((current) => ({ ...current, startsAt: "" }))
+										}}
+										className="flex flex-col items-stretch gap-3">
+										{slotGroups(slots).map((group) => (
+											<div
+												key={group.name}
+												className="space-y-1">
+												<p className="text-xs text-muted-foreground">
+													{group.name}
+												</p>
+												<div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+													{group.slots.map((slot) => (
+														<ToggleGroupItem
+															key={slot.startsAt}
+															value={slot.startsAt}
+															className={cn(
+																CHIP,
+																CHOSEN_TOGGLE,
+																"tabular-nums"
+															)}>
+															{slot.time}
+														</ToggleGroupItem>
+													))}
+												</div>
+											</div>
+										))}
+									</ToggleGroup>
+									{/* Time End */}
+									{chosenSlot && (
+										<p className="text-sm text-muted-foreground">
+											{chosen.name} takes {durationText(duration)}:{" "}
+											{timeRangeText(
+												chosenSlot.startsAt,
+												endsAt(chosenSlot.startsAt, duration)
+											)}
+											.
+										</p>
+									)}
+								</>
+							)}
+							{errors.startsAt && (
+								<p className="text-sm text-destructive">{errors.startsAt}</p>
+							)}
+						</div>
+					</div>
 				)}
 				{/* When End */}
 
 				{/* Details Start */}
 				{step === "details" && (
-					<Card>
-						<CardContent className="space-y-6">
-							{visitType === "home_visit" && (
-								<>
-									{/* Address Start */}
-									<Input
-										label="Address (e.g. Kileleshwa, Othaya Rd, Hse 4)"
-										autoComplete="street-address"
-										value={customer.address}
-										onChange={(event) =>
-											setField("address", event.target.value)
-										}
-										error={errors.address}
-										helperText="Where the specialist comes to. Saved to your profile for next time."
-										required
-									/>
-									{/* Address End */}
-								</>
-							)}
+					<div className="space-y-6">
+						{visitType === "home_visit" && (
+							<>
+								{/* Address Start */}
+								<Input
+									label="Address (e.g. Kileleshwa, Othaya Rd, Hse 4)"
+									autoComplete="street-address"
+									value={customer.address}
+									onChange={(event) => setField("address", event.target.value)}
+									error={errors.address}
+									helperText="Where the specialist comes to. Saved to your profile for next time."
+									required
+								/>
+								{/* Address End */}
+							</>
+						)}
 
-							{asksForPhone && (
-								<>
-									{/* Phone Start */}
-									<Input
-										label="Phone (e.g. 0712 345 678)"
-										type="tel"
-										inputMode="tel"
-										autoComplete="tel"
-										value={customer.customerPhone}
-										onChange={(event) =>
-											setField("customerPhone", event.target.value)
-										}
-										error={errors.customerPhone}
-										helperText="So the business can reach you. Saved to your profile for next time."
-										required
-									/>
-									{/* Phone End */}
-								</>
-							)}
+						{asksForPhone && (
+							<>
+								{/* Phone Start */}
+								<Input
+									label="Phone (e.g. 0712 345 678)"
+									type="tel"
+									inputMode="tel"
+									autoComplete="tel"
+									value={customer.customerPhone}
+									onChange={(event) =>
+										setField("customerPhone", event.target.value)
+									}
+									error={errors.customerPhone}
+									helperText="So the business can reach you. Saved to your profile for next time."
+									required
+								/>
+								{/* Phone End */}
+							</>
+						)}
 
-							{/* Notes Start */}
-							<Textarea
-								label="Notes (optional, e.g. allergies, areas to focus on)"
-								value={notes}
-								rows={2}
-								onChange={(event) => setNotes(event.target.value)}
-								error={errors.notes}
-							/>
-							{/* Notes End */}
+						{/* Notes Start */}
+						<Textarea
+							label="Notes (optional, e.g. allergies, areas to focus on)"
+							value={notes}
+							rows={2}
+							onChange={(event) => setNotes(event.target.value)}
+							error={errors.notes}
+						/>
+						{/* Notes End */}
 
-							<div className="space-y-2">
-								<p className="text-sm font-medium">
-									Pay after your treatment with
+						<div className="space-y-2">
+							<p className="text-sm font-medium">
+								Pay after your treatment with
+							</p>
+							{/* Payment Method Start */}
+							<ToggleGroup
+								type="single"
+								variant="outline"
+								value={paymentMethod}
+								onValueChange={(value) => value && setPaymentMethod(value)}
+								className="w-full">
+								<ToggleGroupItem
+									value="mpesa"
+									className={cn("flex-1", CHOSEN_TOGGLE)}>
+									M-Pesa
+								</ToggleGroupItem>
+								<ToggleGroupItem
+									value="cash"
+									className={cn("flex-1", CHOSEN_TOGGLE)}>
+									Cash
+								</ToggleGroupItem>
+							</ToggleGroup>
+							{/* Payment Method End */}
+							{errors.paymentMethod && (
+								<p className="text-sm text-destructive">
+									{errors.paymentMethod}
 								</p>
-								{/* Payment Method Start */}
-								<ToggleGroup
-									type="single"
-									variant="outline"
-									value={paymentMethod}
-									onValueChange={(value) => value && setPaymentMethod(value)}
-									className="w-full">
-									<ToggleGroupItem
-										value="mpesa"
-										className={cn("flex-1", CHOSEN_TOGGLE)}>
-										M-Pesa
-									</ToggleGroupItem>
-									<ToggleGroupItem
-										value="cash"
-										className={cn("flex-1", CHOSEN_TOGGLE)}>
-										Cash
-									</ToggleGroupItem>
-								</ToggleGroup>
-								{/* Payment Method End */}
-								{errors.paymentMethod && (
-									<p className="text-sm text-destructive">
-										{errors.paymentMethod}
-									</p>
-								)}
-							</div>
-						</CardContent>
-					</Card>
+							)}
+						</div>
+					</div>
 				)}
 				{/* Details End */}
 
 				{/* Confirm Start */}
 				{step === "confirm" && chosen && chosenSlot && (
-					<Card>
-						<CardContent className="space-y-6">
-							<dl className="space-y-2 text-sm">
+					<div className="space-y-6">
+						<dl className="space-y-2 text-sm">
+							<SummaryRow
+								label="Service"
+								value={
+									chosen.subcategory
+										? `${chosen.subcategory} · ${chosen.name}`
+										: chosen.name
+								}
+							/>
+							<SummaryRow
+								label="When"
+								value={`${startsAtText(chosenSlot.startsAt)} – ${timeText(endsAt(chosenSlot.startsAt, duration))}`}
+							/>
+							<SummaryRow
+								label="Where"
+								value={
+									visitType === "home_visit"
+										? customer.address
+										: `${business.name}, ${business.location}`
+								}
+							/>
+							{picksSpecialist && (
 								<SummaryRow
-									label="Service"
+									label="With"
 									value={
-										chosen.subcategory
-											? `${chosen.subcategory} · ${chosen.name}`
-											: chosen.name
+										pickedNames.length > 0
+											? pickedNames.join(", ")
+											: "Any available specialist"
 									}
 								/>
-								<SummaryRow
-									label="When"
-									value={`${startsAtText(chosenSlot.startsAt)} – ${timeText(endsAt(chosenSlot.startsAt, duration))}`}
-								/>
-								<SummaryRow
-									label="Where"
-									value={
-										visitType === "home_visit"
-											? customer.address
-											: `${business.name}, ${business.location}`
-									}
-								/>
-								{picksSpecialist && (
-									<SummaryRow
-										label="With"
-										value={
-											pickedNames.length > 0
-												? pickedNames.join(", ")
-												: "Any available specialist"
-										}
-									/>
-								)}
-								<SummaryRow
-									label="Pay with"
-									value={paymentMethod === "cash" ? "Cash" : "M-Pesa"}
-								/>
-							</dl>
+							)}
+							<SummaryRow
+								label="Pay with"
+								value={paymentMethod === "cash" ? "Cash" : "M-Pesa"}
+							/>
+						</dl>
 
-							<ul className="space-y-1 border-t pt-4 text-sm">
-								<li className="flex justify-between gap-2">
-									<span>
-										{chosen.name}{" "}
-										<span className="text-muted-foreground">
-											({durationText(duration)})
-										</span>
+						<ul className="space-y-1 border-t pt-4 text-sm">
+							<li className="flex justify-between gap-2">
+								<span>
+									{chosen.name}{" "}
+									<span className="text-muted-foreground">
+										({durationText(duration)})
 									</span>
-									<span className="tabular-nums">{kes(subtotal)}</span>
-								</li>
-								{visitType === "home_visit" && (
-									<li className="flex justify-between gap-2 text-muted-foreground">
-										<span>Home visit</span>
-										<span className="tabular-nums">
-											{homeVisitFee > 0 ? kes(homeVisitFee) : "Free"}
-										</span>
-									</li>
-								)}
+								</span>
+								<span className="tabular-nums">{kes(subtotal)}</span>
+							</li>
+							{visitType === "home_visit" && (
 								<li className="flex justify-between gap-2 text-muted-foreground">
-									<span>Service fee</span>
+									<span>Home visit</span>
 									<span className="tabular-nums">
-										{serviceFee > 0 ? kes(serviceFee) : "Free"}
+										{homeVisitFee > 0 ? kes(homeVisitFee) : "Free"}
 									</span>
 								</li>
-								<li className="flex justify-between gap-2 border-t pt-2 font-semibold">
-									<span>Total</span>
-									<span className="tabular-nums">{kes(total)}</span>
-								</li>
-							</ul>
-							{treatmentErrors.length > 0 && (
-								<p className="text-sm text-destructive">{treatmentErrors[0]}</p>
 							)}
+							<li className="flex justify-between gap-2 text-muted-foreground">
+								<span>Service fee</span>
+								<span className="tabular-nums">
+									{serviceFee > 0 ? kes(serviceFee) : "Free"}
+								</span>
+							</li>
+							<li className="flex justify-between gap-2 border-t pt-2 font-semibold">
+								<span>Total</span>
+								<span className="tabular-nums">{kes(total)}</span>
+							</li>
+						</ul>
+						{treatmentErrors.length > 0 && (
+							<p className="text-sm text-destructive">{treatmentErrors[0]}</p>
+						)}
 
-							<div className="rounded-lg bg-muted p-3 text-sm">
-								<p className="font-medium">Cancellation policy</p>
-								<p className="text-muted-foreground">
-									{business.cancellationNoticeHours > 0
-										? `Cancel free up to ${business.cancellationNoticeHours} ${business.cancellationNoticeHours === 1 ? "hour" : "hours"} before your booking.`
-										: "Cancel free any time before your booking starts."}{" "}
-									{business.cancellationPolicy}
-								</p>
-							</div>
+						<div className="rounded-lg bg-muted p-3 text-sm">
+							<p className="font-medium">Cancellation policy</p>
+							<p className="text-muted-foreground">
+								{business.cancellationNoticeHours > 0
+									? `Cancel free up to ${business.cancellationNoticeHours} ${business.cancellationNoticeHours === 1 ? "hour" : "hours"} before your booking.`
+									: "Cancel free any time before your booking starts."}{" "}
+								{business.cancellationPolicy}
+							</p>
+						</div>
 
-							{asksForTerms && (
-								<>
-									{/* Terms Start */}
-									<TermsConsent
-										id="booking-terms"
-										checked={termsAccepted}
-										onCheckedChange={(checked) => {
-											setTermsAccepted(checked)
-											setErrors((current) => ({ ...current, terms: "" }))
-										}}
-										error={errors.terms}
-									/>
-									{/* Terms End */}
-								</>
-							)}
+						{asksForTerms && (
+							<>
+								{/* Terms Start */}
+								<TermsConsent
+									id="booking-terms"
+									checked={termsAccepted}
+									onCheckedChange={(checked) => {
+										setTermsAccepted(checked)
+										setErrors((current) => ({ ...current, terms: "" }))
+									}}
+									error={errors.terms}
+								/>
+								{/* Terms End */}
+							</>
+						)}
 
-							{auth ? (
+						{auth ? (
+							<p className="text-center text-sm text-muted-foreground">
+								Booking as {auth.name} ({auth.email}
+								{profilePhone && `, ${profilePhone}`})
+							</p>
+						) : (
+							<div className="space-y-2">
 								<p className="text-center text-sm text-muted-foreground">
-									Booking as {auth.name} ({auth.email}
-									{profilePhone && `, ${profilePhone}`})
+									Sign in with Google to finish booking. We'll bring you
+									straight back to it.
 								</p>
-							) : (
-								<div className="space-y-2">
-									<p className="text-center text-sm text-muted-foreground">
-										Sign in with Google to finish booking. We'll bring you
-										straight back to it.
-									</p>
-									<LegalLinks notice="By continuing, you agree to our" />
-								</div>
-							)}
-						</CardContent>
-					</Card>
+								<LegalLinks notice="By continuing, you agree to our" />
+							</div>
+						)}
+					</div>
 				)}
 				{/* Confirm End */}
 			</form>

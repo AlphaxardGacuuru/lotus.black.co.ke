@@ -5,11 +5,11 @@ namespace App\Notifications;
 use App\Enums\NotificationCategory;
 use App\Models\Booking;
 use App\Notifications\Concerns\RespectsNotificationPreferences;
+use App\Notifications\Messages\WebPushMessage;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
 use Illuminate\Notifications\Notification;
-use NotificationChannels\WebPush\WebPushMessage;
 
 /**
  * Tells the customer their booking moved along: confirmed, completed,
@@ -95,6 +95,7 @@ class BookingStatusNotification extends Notification implements ShouldQueue
 
     public function toWebPush($notifiable, $notification): WebPushMessage
     {
-        return $this->pushMessage($this->title(), $this->statusLine(), $this->trackingPath());
+        return $this->pushMessage($this->title(), $this->statusLine(), $this->trackingPath())
+            ->turnOffAction($notifiable, NotificationCategory::BOOKING_UPDATES);
     }
 }
